@@ -56,6 +56,23 @@ public class PosixDatagramFD extends PosixInetNetworkFD implements DatagramFD {
         bond = true;
     }
 
+    // apply the socket options that were set before the descriptor was created,
+    // and release the descriptor if the configuration fails so that it can be retried
+    private void finishDatagramConfig() throws IOException {
+        try {
+            finishConfigAfterFDCreated();
+        } catch (IOException | RuntimeException e) {
+            int failedFD = fd;
+            fd = -1;
+            try {
+                posix.close(failedFD);
+            } catch (IOException | RuntimeException closeError) {
+                if (closeError != e) e.addSuppressed(closeError);
+            }
+            throw e;
+        }
+    }
+
     @Override
     public int send(ByteBuffer buf, IPPort remote) throws IOException {
         if (connected) {
@@ -70,6 +87,7 @@ public class PosixDatagramFD extends PosixInetNetworkFD implements DatagramFD {
                 fd = createIPv6FD();
                 ipv4 = false;
             }
+            finishDatagramConfig();
         }
         if (ipv4) {
             if (!(remote.getAddress() instanceof IPv4)) {
