@@ -4,7 +4,7 @@ import io.vproxy.base.util.ByteArray;
 
 import java.nio.ByteBuffer;
 
-public class OneByteArray extends AbstractByteArray {
+public class OneByteArray extends AbstractDefaultImplByteArray {
     private byte b;
 
     public OneByteArray() {
@@ -52,7 +52,8 @@ public class OneByteArray extends AbstractByteArray {
     }
 
     @Override
-    protected void doToNewJavaArray(byte[] dst, int dstOff, int srcOff, int srcLen) {
+    public void toNewJavaArray(byte[] dst, int dstOff, int srcOff, int srcLen) {
+        if (srcLen == 0) return;
         dst[dstOff] = b;
     }
 }

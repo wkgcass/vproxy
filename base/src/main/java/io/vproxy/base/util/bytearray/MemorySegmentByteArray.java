@@ -54,7 +54,7 @@ public class MemorySegmentByteArray extends AbstractByteArray implements ByteArr
     }
 
     @Override
-    protected void doToNewJavaArray(byte[] dst, int dstOff, int srcOff, int srcLen) {
+    public void toNewJavaArray(byte[] dst, int dstOff, int srcOff, int srcLen) {
         seg.asByteBuffer().limit(srcOff + srcLen).position(srcOff).get(dst, dstOff, srcLen);
     }
 
@@ -108,6 +108,63 @@ public class MemorySegmentByteArray extends AbstractByteArray implements ByteArr
     }
 
     @Override
+    public int uint24(int offset) {
+        return (get(offset) & 0xff) << 16 | (get(offset + 1) & 0xff) << 8 | (get(offset + 2) & 0xff);
+    }
+
+    @Override
+    public int uint24ReverseNetworkByteOrder(int offset) {
+        return (get(offset + 2) & 0xff) << 16 | (get(offset + 1) & 0xff) << 8 | (get(offset) & 0xff);
+    }
+
+    @Override
+    public long updateChecksum(long state, int off, int len) {
+        checkBoundForOffsetAndLength(off, len);
+        long sum = state >> 9;
+        boolean pending = ((state >>> 8) & 1) != 0;
+        int high = (int) (state & 0xff);
+        int i = off;
+        int end = off + len;
+        if (pending && i < end) {
+            sum += high << 8 | seg.get(ValueLayout.JAVA_BYTE, i++) & 0xff;
+            pending = false;
+        }
+        int words = 0;
+        // One checked, unaligned FFM access supplies four network-order words.
+        // Keep the short tail and odd-byte streaming state identical to the
+        // scalar path; no temporary array or unchecked native access is used.
+        while (end - i >= Long.BYTES) {
+            long packed = seg.get(LONG_BIG_ENDIAN, i);
+            sum += (packed >>> 48) + ((packed >>> 32) & 0xffff)
+                + ((packed >>> 16) & 0xffff) + (packed & 0xffff);
+            i += Long.BYTES;
+            words += 4;
+            if (words == 16384) {
+                sum = (sum & 0xffff) + (sum >>> 16);
+                words = 0;
+            }
+        }
+        while (i + 1 < end) {
+            sum += seg.get(SHORT_BIG_ENDIAN, i) & 0xffff;
+            i += 2;
+            if (++words == 16384) {
+                sum = (sum & 0xffff) + (sum >>> 16);
+                words = 0;
+            }
+        }
+        if (i < end) {
+            high = seg.get(ValueLayout.JAVA_BYTE, i) & 0xff;
+            pending = true;
+        }
+        // Keep the state bounded across leaves, including leaves smaller than
+        // one folding batch. Otherwise many small leaves can overflow a later
+        // int accumulator even though each individual leaf is short.
+        sum = (sum & 0xffff) + (sum >>> 16);
+        sum = (sum & 0xffff) + (sum >>> 16);
+        return (sum << 9) | (pending ? 1L << 8 : 0) | high;
+    }
+
+    @Override
     public ByteArray int16(int offset, int val) {
         seg.set(SHORT_BIG_ENDIAN, offset, (short) val);
         return this;
@@ -116,6 +173,22 @@ public class MemorySegmentByteArray extends AbstractByteArray implements ByteArr
     @Override
     public ByteArray int16ReverseNetworkByteOrder(int offset, int val) {
         seg.set(SHORT_LITTLE_ENDIAN, offset, (short) val);
+        return this;
+    }
+
+    @Override
+    public ByteArray int24(int offset, int val) {
+        seg.set(ValueLayout.JAVA_BYTE, offset, (byte) ((val >> 16) & 0xff));
+        seg.set(ValueLayout.JAVA_BYTE, offset + 1, (byte) ((val >> 8) & 0xff));
+        seg.set(ValueLayout.JAVA_BYTE, offset + 2, (byte) (val & 0xff));
+        return this;
+    }
+
+    @Override
+    public ByteArray int24ReverseNetworkByteOrder(int offset, int val) {
+        seg.set(ValueLayout.JAVA_BYTE, offset, (byte) (val & 0xff));
+        seg.set(ValueLayout.JAVA_BYTE, offset + 1, (byte) ((val >> 8) & 0xff));
+        seg.set(ValueLayout.JAVA_BYTE, offset + 2, (byte) ((val >> 16) & 0xff));
         return this;
     }
 

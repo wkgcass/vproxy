@@ -1,5 +1,7 @@
 package io.vproxy.base.util;
 
+import io.vproxy.base.util.bytearray.SimpleByteArray;
+
 import io.vproxy.base.util.bytearray.*;
 import io.vproxy.base.util.nio.ByteArrayChannel;
 
@@ -79,13 +81,18 @@ public interface ByteArray extends ToByteArray {
         return SubByteArray.sub(this, fromInclusive, len);
     }
 
+    /**
+     * Concatenates two visible ranges while retaining their backing storage.
+     * CompositeByteArray captures the child lengths at this call; subsequent
+     * growth of a mutable child remains visible only within its captured range.
+     */
     default ByteArray concat(ByteArray array) {
         if (array.length() == 0) {
             return this;
         }
         if (length() == 0)
             return array;
-        return new CompositeByteArray(this, array);
+        return CompositeByteArray.concatBalanced(this, array);
     }
 
     /**
@@ -103,7 +110,7 @@ public interface ByteArray extends ToByteArray {
         }
         int len = length() + arr.length();
         ByteArray result = concat(arr);
-        if (remainingConcatBytes(result, (long) len + wasteLimit) >= 0) {
+        if (result.retainedBackingSize() <= (long) len + wasteLimit) {
             return result;
         }
 
@@ -113,16 +120,18 @@ public interface ByteArray extends ToByteArray {
         return ByteArray.from(bytes);
     }
 
-    // A negative result means that the backing byte budget was exceeded.
-    private static long remainingConcatBytes(ByteArray array, long remaining) {
-        if (array instanceof CompositeByteArray composite) {
-            remaining = remainingConcatBytes(composite.getFirst(), remaining);
-            return remaining < 0 ? -1 : remainingConcatBytes(composite.getSecond(), remaining);
-        }
-        if (array instanceof SubByteArray sub) {
-            return remainingConcatBytes(sub.source, remaining);
-        }
-        return remaining - array.length();
+    /**
+     * Number of backing bytes retained by this visible value under concatOrCopy's
+     * accounting rules. SubByteArray counts its full source; opaque wrappers count
+     * only their visible length.
+     */
+    default long retainedBackingSize() {
+        return length();
+    }
+
+    /** Internal structural depth used to keep concatenation trees bounded. */
+    default int treeDepth() {
+        return 1;
     }
 
     default ByteArray concat(String str) {
@@ -148,6 +157,8 @@ public interface ByteArray extends ToByteArray {
 
     void toNewJavaArray(byte[] holder, int off);
 
+    void toNewJavaArray(byte[] dst, int dstOff, int srcOff, int srcLen);
+
     default ByteArray arrange() {
         return new SimpleByteArray(toNewJavaArray());
     }
@@ -172,132 +183,104 @@ public interface ByteArray extends ToByteArray {
         return ByteArrayChannel.fromEmpty(this);
     }
 
-    default int uint24(int offset) {
-        return uint8(offset) << 16 | uint8(offset + 1) << 8 | uint8(offset + 2);
-    }
+    int uint24(int offset);
 
-    default int uint24ReverseNetworkByteOrder(int offset) {
-        return uint8(offset + 2) << 16 | uint8(offset + 1) << 8 | uint8(offset);
-    }
+    int uint24ReverseNetworkByteOrder(int offset);
 
-    default long int64(int offset) {
-        return uint8long(offset) << 56
-            | uint8long(offset + 1) << 48
-            | uint8long(offset + 2) << 40
-            | uint8long(offset + 3) << 32
-            | uint8long(offset + 4) << 24
-            | uint8long(offset + 5) << 16
-            | uint8long(offset + 6) << 8
-            | uint8long(offset + 7);
-    }
+    long int64(int offset);
 
-    default long int64ReverseNetworkByteOrder(int offset) {
-        return uint8long(offset + 7) << 56
-            | uint8long(offset + 6) << 48
-            | uint8long(offset + 5) << 40
-            | uint8long(offset + 4) << 32
-            | uint8long(offset + 3) << 24
-            | uint8long(offset + 2) << 16
-            | uint8long(offset + 1) << 8
-            | uint8long(offset);
-    }
+    long int64ReverseNetworkByteOrder(int offset);
 
-    default int int32(int offset) {
-        return uint8(offset) << 24 | uint8(offset + 1) << 16 | uint8(offset + 2) << 8 | uint8(offset + 3);
-    }
+    int int32(int offset);
 
-    default int int32ReverseNetworkByteOrder(int offset) {
-        return uint8(offset + 3) << 24 | uint8(offset + 2) << 16 | uint8(offset + 1) << 8 | uint8(offset);
-    }
+    int int32ReverseNetworkByteOrder(int offset);
 
-    default long uint32(int offset) {
-        return (((long) uint8(offset)) << 24) | (((long) uint8(offset + 1)) << 16) | (((long) uint8(offset + 2)) << 8) | (((long) uint8(offset + 3)));
-    }
+    long uint32(int offset);
 
-    default long uint32ReverseNetworkByteOrder(int offset) {
-        return (((long) uint8(offset + 3)) << 24) | (((long) uint8(offset + 2)) << 16) | (((long) uint8(offset + 1)) << 8) | (((long) uint8(offset)));
-    }
+    long uint32ReverseNetworkByteOrder(int offset);
 
-    default int uint16(int offset) {
-        return uint8(offset) << 8 | uint8(offset + 1);
-    }
+    int uint16(int offset);
 
-    default int uint16ReverseNetworkByteOrder(int offset) {
-        return uint8(offset + 1) << 8 | uint8(offset);
+    int uint16ReverseNetworkByteOrder(int offset);
+
+    default long uint8long(int offset) {
+        return get(offset) & 0xffL;
     }
 
     default int uint8(int offset) {
         return get(offset) & 0xff;
     }
 
-    default long uint8long(int offset) {
-        return get(offset) & 0xffL;
+    /**
+     * Add a visible range to the Internet checksum accumulator. The
+     * accumulator is passed in and returned as a packed {@code long} state:
+     * <p><code><pre>
+     *  63                           9  8   7 ...... 0
+     * +-----------------------------+--+-------------+
+     * |        running sum          | P|  high byte  |
+     * +-----------------------------+--+-------------+
+     * </pre></code>
+     * <p>
+     * The low eight bits hold a pending odd byte, which will pair with the
+     * first byte of the next range as the high eight bits of a 16-bit word;
+     * bit 8 records whether such a byte is present; the signed value above
+     * bit 8 is the running sum, kept bounded by folding. Implementations
+     * with contiguous storage override this to process words directly.
+     * This method is primarily for checksum implementations.
+     */
+    default long updateChecksum(long state, int off, int len) {
+        checkRange(off, len, length());
+        long sum = state >> 9;
+        boolean pending = ((state >>> 8) & 1) != 0;
+        int high = (int) (state & 0xff);
+        int end = off + len;
+        for (int i = off; i < end; ++i) {
+            int b = get(i) & 0xff;
+            if (pending) {
+                sum += (high << 8) | b;
+                pending = false;
+                if (sum >= 0x7fff0000) {
+                    sum = (sum & 0xffff) + (sum >>> 16);
+                }
+            } else {
+                high = b;
+                pending = true;
+            }
+        }
+        // Keep the state bounded across leaves, including leaves smaller than
+        // one folding batch. Otherwise many small leaves can overflow a later
+        // int accumulator even though each individual leaf is short.
+        sum = (sum & 0xffff) + (sum >>> 16);
+        sum = (sum & 0xffff) + (sum >>> 16);
+        return (sum << 9) | (pending ? 1L << 8 : 0) | high;
     }
 
-    default ByteArray int24(int offset, int val) {
-        set(offset, (byte) ((val >> 16) & 0xff));
-        set(offset + 1, (byte) ((val >> 8) & 0xff));
-        set(offset + 2, (byte) ((val) & 0xff));
-        return this;
-    }
-    default ByteArray int24ReverseNetworkByteOrder(int offset, int val) {
-        set(offset, (byte) ((val) & 0xff));
-        set(offset + 1, (byte) ((val >> 8) & 0xff));
-        set(offset + 2, (byte) ((val >> 16) & 0xff));
-        return this;
-    }
-
-    default ByteArray int16(int offset, int val) {
-        set(offset, (byte) ((val >> 8) & 0xff));
-        set(offset + 1, (byte) ((val) & 0xff));
-        return this;
+    private static void checkRange(int off, int len, int size) {
+        if (off < 0) {
+            throw new IllegalArgumentException("off=" + off + " < 0");
+        }
+        if (len < 0) {
+            throw new IllegalArgumentException("len=" + len + " < 0");
+        }
+        if (off > size || len > size - off) {
+            throw new ArrayIndexOutOfBoundsException("off=" + off + ", len=" + len + ", length=" + size);
+        }
     }
 
-    default ByteArray int16ReverseNetworkByteOrder(int offset, int val) {
-        set(offset, (byte) ((val) & 0xff));
-        set(offset + 1, (byte) ((val >> 8) & 0xff));
-        return this;
-    }
+    ByteArray int24(int offset, int val);
+    ByteArray int24ReverseNetworkByteOrder(int offset, int val);
 
-    default ByteArray int32(int offset, int val) {
-        set(offset, (byte) ((val >> 24) & 0xff));
-        set(offset + 1, (byte) ((val >> 16) & 0xff));
-        set(offset + 2, (byte) ((val >> 8) & 0xff));
-        set(offset + 3, (byte) ((val) & 0xff));
-        return this;
-    }
+    ByteArray int16(int offset, int val);
 
-    default ByteArray int32ReverseNetworkByteOrder(int offset, int val) {
-        set(offset, (byte) ((val) & 0xff));
-        set(offset + 1, (byte) ((val >> 8) & 0xff));
-        set(offset + 2, (byte) ((val >> 16) & 0xff));
-        set(offset + 3, (byte) ((val >> 24) & 0xff));
-        return this;
-    }
+    ByteArray int16ReverseNetworkByteOrder(int offset, int val);
 
-    default ByteArray int64(int offset, long val) {
-        set(offset, (byte) ((val >> 56) & 0xff));
-        set(offset + 1, (byte) ((val >> 48) & 0xff));
-        set(offset + 2, (byte) ((val >> 40) & 0xff));
-        set(offset + 3, (byte) ((val >> 32) & 0xff));
-        set(offset + 4, (byte) ((val >> 24) & 0xff));
-        set(offset + 5, (byte) ((val >> 16) & 0xff));
-        set(offset + 6, (byte) ((val >> 8) & 0xff));
-        set(offset + 7, (byte) ((val) & 0xff));
-        return this;
-    }
+    ByteArray int32(int offset, int val);
 
-    default ByteArray int64ReverseNetworkByteOrder(int offset, long val) {
-        set(offset, (byte) ((val) & 0xff));
-        set(offset + 1, (byte) ((val >> 8) & 0xff));
-        set(offset + 2, (byte) ((val >> 16) & 0xff));
-        set(offset + 3, (byte) ((val >> 24) & 0xff));
-        set(offset + 4, (byte) ((val >> 32) & 0xff));
-        set(offset + 5, (byte) ((val >> 40) & 0xff));
-        set(offset + 6, (byte) ((val >> 48) & 0xff));
-        set(offset + 7, (byte) ((val >> 56) & 0xff));
-        return this;
-    }
+    ByteArray int32ReverseNetworkByteOrder(int offset, int val);
+
+    ByteArray int64(int offset, long val);
+
+    ByteArray int64ReverseNetworkByteOrder(int offset, long val);
 
     /**
      * <pre>
@@ -319,6 +302,20 @@ public interface ByteArray extends ToByteArray {
         for (int i = 0; i < srcLen; ++i) {
             dst.set(dstOff + i, get(srcOff + i));
         }
+    }
+
+    default void copyFrom(ByteArray source, int dstOff, int srcOff, int srcLen) {
+        for (int i = 0; i < srcLen; ++i) {
+            set(dstOff + i, source.get(srcOff + i));
+        }
+    }
+
+    default void copyInto(SimpleByteArray dst, int dstOff, int srcOff, int srcLen) {
+        copyInto((ByteArray) dst, dstOff, srcOff, srcLen);
+    }
+
+    default void copyFrom(SimpleByteArray source, int dstOff, int srcOff, int srcLen) {
+        copyFrom((ByteArray) source, dstOff, srcOff, srcLen);
     }
 
     default String toHexString() {

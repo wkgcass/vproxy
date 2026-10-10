@@ -20,14 +20,27 @@ public abstract class AbstractByteArray implements ByteArray {
     }
 
     protected void checkBoundForOffsetAndLength(int off, int len) {
-        if (len > 0) {
-            checkBoundForOffset(off);
-        }
         if (len < 0) {
             throw new IllegalArgumentException("len=" + len + " < 0");
         }
-        if (off > length() || off + len > length()) {
-            throw new ArrayIndexOutOfBoundsException("off=" + off + ", len=" + len + ", length=" + length());
+        if (len > 0) {
+            checkBoundForOffset(off);
+        }
+        int size = length();
+        if (off > size || (len > 0 && len > size - off)) {
+            throw new ArrayIndexOutOfBoundsException("off=" + off + ", len=" + len + ", length=" + size);
+        }
+    }
+
+    /**
+     * The byte-by-byte fallback of the typed write methods: writes the low
+     * {@code bytes} bytes of {@code value} at {@code offset}, big endian
+     * unless {@code reverse} is set.
+     */
+    protected final void writeMultiByteSlow(int offset, long value, int bytes, boolean reverse) {
+        for (int i = 0; i < bytes; ++i) {
+            int shift = (reverse ? i : bytes - i - 1) * 8;
+            set(offset + i, (byte) (value >>> shift));
         }
     }
 
@@ -46,10 +59,9 @@ public abstract class AbstractByteArray implements ByteArray {
         if (len > holder.length - off) {
             throw new IllegalArgumentException("input byte[] and offset cannot hold bytes in this ByteArray: input=" + holder.length + ", off=" + off + ", this=" + len);
         }
-        doToNewJavaArray(holder, off, 0, len);
+        toNewJavaArray(holder, off, 0, len);
     }
 
-    abstract protected void doToNewJavaArray(byte[] dst, int dstOff, int srcOff, int srcLen);
 
     @Override
     public boolean equals(Object obj) {
@@ -72,9 +84,9 @@ public abstract class AbstractByteArray implements ByteArray {
     @Override
     public int hashCode() {
         final int len = length();
-        int ret = 0;
+        int ret = 0x811c9dc5;
         for (int i = 0; i < len; ++i) {
-            ret = (ret << 31) | get(i);
+            ret = (ret ^ (get(i) & 0xff)) * 0x01000193;
         }
         return ret;
     }

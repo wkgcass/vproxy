@@ -6,7 +6,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
-public class ByteArrayBuilder extends AbstractByteArray implements ByteArray {
+public class ByteArrayBuilder extends AbstractDefaultImplByteArray implements ByteArray {
     private static final int DEFAULT_PAGE_SIZE = 16;
     private static final int MAXIMUM_CAPACITY = 1 << 30;
     private final List<byte[]> bytePages = new ArrayList<>();
@@ -89,7 +89,7 @@ public class ByteArrayBuilder extends AbstractByteArray implements ByteArray {
     }
 
     @Override
-    protected void doToNewJavaArray(byte[] dst, int dstOff, int srcOff, int srcLen) {
+    public void toNewJavaArray(byte[] dst, int dstOff, int srcOff, int srcLen) {
         int startPageIdx = calcPageIdx(srcOff);
         int startArrayIdx = calcArrayIdx(srcOff);
         int endPageIdx = calcPageIdx(srcOff + srcLen - 1);

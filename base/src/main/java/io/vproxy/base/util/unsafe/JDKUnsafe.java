@@ -9,7 +9,23 @@ public interface JDKUnsafe {
         return JDKUnsafeHolder.getUnsafe().allocateUninitialized0(len);
     }
 
+    static JDKUnsafe unsafe() {
+        return JDKUnsafeHolder.getUnsafe();
+    }
+
     byte[] allocateUninitialized0(int len);
+
+    short getShortUnaligned(byte[] arr, int offset, boolean bigEndian);
+
+    void putShortUnaligned(byte[] arr, int offset, short val, boolean bigEndian);
+
+    int getIntUnaligned(byte[] arr, int offset, boolean bigEndian);
+
+    void putIntUnaligned(byte[] arr, int offset, int val, boolean bigEndian);
+
+    long getLongUnaligned(byte[] arr, int offset, boolean bigEndian);
+
+    void putLongUnaligned(byte[] arr, int offset, long val, boolean bigEndian);
 }
 
 class JDKUnsafeHolder {
