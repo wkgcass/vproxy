@@ -42,6 +42,7 @@ public class NdpOption {
     }
 
     public ByteArray toByteArray() {
+        if (data.length() > 255 * 8 - 2) throw new IllegalArgumentException("NDP option too large");
         int unitLen = (data.length() + 2 + 7) / 8;
         int padLen = unitLen * 8 - 2 - data.length();
         return ByteArray.allocate(2).set(0, (byte) type).set(1, (byte) unitLen)

@@ -38,7 +38,7 @@ public class Ipv6Packet extends AbstractIpPacket {
         extHeaders = Collections.emptyList();
 
         payloadLength = bytes.uint16(4);
-        if (payloadLength == 0) {
+        if (payloadLength == 0 && nextHeader != Consts.IPv6_NEXT_HEADER_NO_NEXT_HEADER) {
             return "we do not support Jumbo Payload for now";
         }
         if (40 + payloadLength > bytes.length()) {
@@ -104,7 +104,7 @@ public class Ipv6Packet extends AbstractIpPacket {
         nextHeader = bytes.uint8(6);
         hopLimit = bytes.uint8(7);
 
-        if (payloadLength == 0) {
+        if (payloadLength == 0 && nextHeader != Consts.IPv6_NEXT_HEADER_NO_NEXT_HEADER) {
             return "we do not support Jumbo Payload for now";
         }
         if (40 + payloadLength < bytes.length()) {
@@ -133,6 +133,7 @@ public class Ipv6Packet extends AbstractIpPacket {
             ByteArray xhBuf = bytes.sub(40, bytes.length() - 40);
             while (Consts.IPv6_needs_next_header.contains(xh)) {
                 ExtHeader h = new ExtHeader();
+                h.headerType = xh;
                 String err = h.from(xhBuf);
                 if (err != null) {
                     return err;
@@ -199,10 +200,18 @@ public class Ipv6Packet extends AbstractIpPacket {
         byte b0 = (byte) ((version << 4) | ((trafficClass >> 4) & 0x0f));
         byte b1 = (byte) ((trafficClass << 4) | ((flowLabel >> 16) & 0x0f));
         ByteArray headers = ByteArray.allocate(8).set(0, b0).set(1, b1).int16(2, flowLabel)
-            .int16(4, payloadLength).set(6, (byte) nextHeader).set(7, (byte) hopLimit)
+            .set(6, (byte) nextHeader).set(7, (byte) hopLimit)
             .concat(src.bytes.copy()).concat(dst.bytes.copy());
+        int headerType = nextHeader;
         for (var h : extHeaders) {
+            checkChild(h);
+            if (h.headerType != headerType) {
+                h.clearRawPacket();
+                h.headerType = headerType;
+            }
+            h.recordParent(this);
             headers = headers.concat(h.getRawPacket(flags));
+            headerType = h.nextHeader;
         }
         if (packet.raw == null) {
             if (packet instanceof IcmpPacket && ((IcmpPacket) packet).isIpv6()) {
@@ -221,7 +230,12 @@ public class Ipv6Packet extends AbstractIpPacket {
                 ((UdpPacket) packet).updateChecksumWithIPv6(this);
             }
         }
-        return headers.concat(packet.getRawPacket(flags));
+        ByteArray payload = packet.getRawPacket(flags);
+        int extensionLength = headers.length() - 40;
+        if (payload.length() > 0xffff - extensionLength) throw new IllegalArgumentException("IPv6 payload too large");
+        payloadLength = extensionLength + payload.length();
+        headers.int16(4, payloadLength);
+        return headers.concat(payload);
     }
 
     @Override
@@ -414,7 +428,10 @@ public class Ipv6Packet extends AbstractIpPacket {
     }
 
     public void setExtHeaders(List<ExtHeader> extHeaders) {
+        for (var h : extHeaders) checkChild(h);
         clearRawPacket();
+        for (var h : this.extHeaders) linkChild(h, null);
+        for (var h : extHeaders) h.recordParent(this);
         this.extHeaders = extHeaders;
     }
 
@@ -425,7 +442,7 @@ public class Ipv6Packet extends AbstractIpPacket {
 
     @Override
     public void setPacket(AbstractPacket packet) {
-        clearRawPacket();
+        replaceChild(this.packet, packet);
         this.packet = packet;
     }
 
@@ -433,7 +450,7 @@ public class Ipv6Packet extends AbstractIpPacket {
     public void setPacket(int protocol, AbstractPacket packet) {
         setPacket(packet);
         if (extHeaders.isEmpty()) nextHeader = protocol;
-        else extHeaders.get(extHeaders.size() - 1).nextHeader = protocol;
+        else extHeaders.get(extHeaders.size() - 1).setNextHeader(protocol);
     }
 
     @Override
@@ -441,14 +458,15 @@ public class Ipv6Packet extends AbstractIpPacket {
         int n = 40;
         if (extHeaders != null) {
             for (var h : extHeaders) {
-                n += 8;
-                n += h.hdrExtLen;
+                n += 2 + h.other.length();
             }
         }
         return n;
     }
 
     public static class ExtHeader extends AbstractPacket {
+        // The preceding Next Header field determines how the second octet is encoded.
+        private int headerType = Consts.IPv6_NEXT_HEADER_HOP_BY_HOP_OPTIONS;
         private int nextHeader;
         private int hdrExtLen;
         private ByteArray other;
@@ -464,17 +482,32 @@ public class Ipv6Packet extends AbstractIpPacket {
             }
             nextHeader = bytes.uint8(0);
             hdrExtLen = bytes.uint8(1);
-            if (bytes.length() < 8 + hdrExtLen) {
+            int length = switch (headerType) {
+                case 44 -> 8; // Fragment: the second octet is reserved
+                case 51 -> (hdrExtLen + 2) * 4; // Authentication Header
+                default -> (hdrExtLen + 1) * 8;
+            };
+            if (bytes.length() < length) {
                 return "input packet length too short for an ipv6 ext hdr packet";
             }
-            other = bytes.sub(2, 6 + hdrExtLen);
+            other = bytes.sub(2, length - 2);
 
-            raw = new PacketDataBuffer(bytes.sub(0, 8 + hdrExtLen));
+            this.raw = new PacketDataBuffer(bytes.sub(0, length));
             return null;
         }
 
         @Override
         protected ByteArray buildPacket(int flags) {
+            int length = 2 + other.length();
+            if (length % 8 != 0 || (headerType == 44 && length != 8)) {
+                throw new IllegalArgumentException("invalid IPv6 extension header size: " + length);
+            }
+            hdrExtLen = switch (headerType) {
+                case 44 -> 0;
+                case 51 -> length / 4 - 2;
+                default -> length / 8 - 1;
+            };
+            if (hdrExtLen > 255) throw new IllegalArgumentException("IPv6 extension header too large");
             return ByteArray.allocate(2).set(0, (byte) nextHeader).set(1, (byte) hdrExtLen).concat(other);
         }
 
@@ -491,6 +524,7 @@ public class Ipv6Packet extends AbstractIpPacket {
         @Override
         public ExtHeader copy() {
             var ret = new ExtHeader();
+            ret.headerType = headerType;
             ret.nextHeader = nextHeader;
             ret.hdrExtLen = hdrExtLen;
             ret.other = other;

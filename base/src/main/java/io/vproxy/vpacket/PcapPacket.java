@@ -73,14 +73,15 @@ public class PcapPacket {
 
     public ByteArray build() {
         var pkt = packet.getRawPacket(0);
-        var origLen = this.origLen;
-        if (origLen == 0) {
+        // Only a truncated capture carries an original wire length beyond the saved bytes.
+        if (Integer.compareUnsigned(origLen, capLen) <= 0 || Integer.compareUnsigned(origLen, pkt.length()) < 0) {
             origLen = pkt.length();
         }
+        capLen = pkt.length();
         return ByteArray.allocate(16)
             .int32ReverseNetworkByteOrder(0, tssec)
             .int32ReverseNetworkByteOrder(4, tsusec)
-            .int32ReverseNetworkByteOrder(8, pkt.length())
+            .int32ReverseNetworkByteOrder(8, capLen)
             .int32ReverseNetworkByteOrder(12, origLen)
             .concat(pkt);
     }

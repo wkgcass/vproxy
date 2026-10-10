@@ -14,7 +14,6 @@ public class Formatter {
     }
 
     public static ByteArray format(DNSPacket packet) {
-        fillPacket(packet);
         ByteArray ret = formatHeader(packet);
         for (DNSQuestion q : packet.questions) {
             ret = ret.concat(formatQuestion(q));
@@ -32,10 +31,7 @@ public class Formatter {
     }
 
     public static void fillPacket(DNSPacket packet) {
-        packet.qdcount = packet.questions.size();
-        packet.ancount = packet.answers.size();
-        packet.nscount = packet.nameServers.size();
-        packet.arcount = packet.additionalResources.size();
+        fillCounts(packet);
         for (DNSQuestion q : packet.questions) {
             fillQuestion(q);
         }
@@ -60,9 +56,20 @@ public class Formatter {
             r.rdataBytes = r.rdata.toByteArray();
         }
         r.rdlen = r.rdataBytes.length();
+        if (r.rdlen > 0xffff) throw new IllegalArgumentException("DNS resource data too large");
+    }
+
+    private static void fillCounts(DNSPacket packet) {
+        packet.qdcount = packet.questions.size();
+        packet.ancount = packet.answers.size();
+        packet.nscount = packet.nameServers.size();
+        packet.arcount = packet.additionalResources.size();
+        if (packet.qdcount > 0xffff || packet.ancount > 0xffff || packet.nscount > 0xffff || packet.arcount > 0xffff)
+            throw new IllegalArgumentException("too many records in DNS section");
     }
 
     public static ByteArray formatHeader(DNSPacket packet) {
+        fillCounts(packet);
         int len = 2 // id
             + 2 // qr+opcode+aa+tc=rd+ra+Z+rcode
             + 2 // qdcount
@@ -112,6 +119,7 @@ public class Formatter {
             String sub = domain.substring(start, end);
             start = end + 1;
             byte[] bytes = sub.getBytes();
+            if (bytes.length > 63) throw new IllegalArgumentException("DNS label too long");
             ByteArray arr = ByteArray.from((byte) bytes.length);
             if (bytes.length > 0) {
                 arr = arr.concat(ByteArray.from(bytes));
@@ -123,11 +131,13 @@ public class Formatter {
             }
         }
         assert ret != null;
+        if (ret.length() >= 255) throw new IllegalArgumentException("DNS name too long");
         return ret.concat(ByteArray.from((byte) 0));
     }
 
     public static ByteArray formatString(String s) {
         byte[] bytes = s.getBytes();
+        if (bytes.length > 255) throw new IllegalArgumentException("DNS character string too long");
         ByteArray len = ByteArray.from((byte) bytes.length);
         if (bytes.length == 0) {
             return len;
@@ -148,6 +158,7 @@ public class Formatter {
         if (r.rawBytes != null) {
             return r.rawBytes;
         }
+        fillResource(r);
         ByteArray name = formatDomainName(r.name);
         ByteArray type_class_ttl_rdlen = ByteArray.allocate(10);
         type_class_ttl_rdlen.int16(0, r.type.code);

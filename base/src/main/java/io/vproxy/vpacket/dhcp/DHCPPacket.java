@@ -56,6 +56,7 @@ public class DHCPPacket {
     /* var */public LinkedList<DHCPOption> options = new LinkedList<>(); // Optional parameters field
 
     public ByteArray serialize() {
+        hlen = (byte) chaddr.bytes.length();
         ByteArray ret = ByteArray.allocate(12)
             .set(0, op).set(1, htype).set(2, hlen).set(3, hops)
             .int32(4, xid).int16(8, secs).int16(10, flags)
@@ -64,7 +65,7 @@ public class DHCPPacket {
             .concat(ByteArray.from(siaddr.getAddress()))
             .concat(ByteArray.from(giaddr.getAddress()))
             .concat(chaddr.bytes)
-            .concat(ByteArray.allocate((16 - 6)));
+            .concat(ByteArray.allocate(16 - chaddr.bytes.length()));
         if (sname == null) {
             ret = ret.concat(ByteArray.allocate(64));
         } else {

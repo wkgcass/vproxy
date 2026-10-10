@@ -17,6 +17,7 @@ import io.vproxy.vfd.IP;
 import io.vproxy.vfd.IPPort;
 import io.vproxy.vfd.IPv6;
 import io.vproxy.vfd.MacAddress;
+import io.vproxy.vpacket.tuples.PacketFullTuple;
 import io.vproxy.commons.util.IOUtils;
 import java.lang.foreign.MemorySegment;
 import org.junit.After;
@@ -471,7 +472,7 @@ public class TestUtils {
     }
 
     @Test
-    public void addressHashesKeepTheirOldValueWithoutBoxingAndByteArrayHashDistributesPrefixes() {
+    public void addressAndTupleHashesKeepTheirOldValueWithoutBoxingAndByteArrayHashDistributesPrefixes() {
         IP ip = IP.from("2001:db8::1");
         IPPort ipPort = new IPPort(ip, 443);
         assertEquals(Objects.hash(ip, 443), ipPort.hashCode());
@@ -480,6 +481,16 @@ public class TestUtils {
         assertEquals(Objects.hash(ipv6.getIPv6Value0(), ipv6.getIPv6Value1(), ipv6.getIPv6Value2(), ipv6.getIPv6Value3()), ipv6.hashCode());
         MacAddress mac = MacAddress.BROADCAST;
         assertEquals(Objects.hash(-1, 0xffff), mac.hashCode());
+
+        MacAddress srcMac = new MacAddress("00:11:22:33:44:55");
+        MacAddress dstMac = new MacAddress("66:77:88:99:aa:bb");
+        IP src = IP.from("192.0.2.1");
+        IP dst = IP.from("198.51.100.2");
+        PacketFullTuple tuple = new PacketFullTuple(3, srcMac, dstMac, src, dst, 6, 123, 443);
+        PacketFullTuple same = new PacketFullTuple(3, srcMac, dstMac, src, dst, 6, 123, 443);
+        assertEquals(tuple, same);
+        assertEquals(tuple.hashCode(), same.hashCode());
+        assertEquals(Objects.hash(3, srcMac, dstMac, src, dst, 6, 123, 443), tuple.hashCode());
 
         ByteArray content = ByteArray.from(1, 0, 255, 42);
         ByteArray segmented = ByteArray.from(1, 0).concat(ByteArray.from(255, 42));

@@ -7,6 +7,7 @@ public class LinuxCookedPacket extends AbstractPacket {
     private int type;
     private int addrType;
     private int addrLen;
+    private boolean explicitAddrLen;
     private ByteArray addr;
     private int proto;
     private AbstractPacket payload;
@@ -51,6 +52,7 @@ public class LinuxCookedPacket extends AbstractPacket {
             raw.pktBuf.int16(4, addrLen);
         }
         this.addrLen = addrLen;
+        explicitAddrLen = true;
     }
 
     public ByteArray getAddr() {
@@ -60,6 +62,11 @@ public class LinuxCookedPacket extends AbstractPacket {
     public void setAddr(ByteArray addr) {
         if (addr.length() > 8)
             throw new IllegalArgumentException();
+        // A full capture slot can contain padding or a truncated link address.
+        if (addr.length() < 8 || !explicitAddrLen) {
+            setAddrLen(addr.length());
+            explicitAddrLen = false;
+        }
         if (addr.length() < 8) {
             addr = addr.concat(ByteArray.allocateInitZero(8 - addr.length()));
         }
@@ -106,6 +113,7 @@ public class LinuxCookedPacket extends AbstractPacket {
         type = raw.pktBuf.uint16(0);
         addrType = raw.pktBuf.uint16(2);
         addrLen = raw.pktBuf.uint16(4);
+        explicitAddrLen = true;
         addr = raw.pktBuf.sub(6, 8);
         proto = raw.pktBuf.uint16(14);
 
@@ -139,6 +147,7 @@ public class LinuxCookedPacket extends AbstractPacket {
         p.setAddrType(addrType);
         p.setAddrLen(addrLen);
         p.setAddr(addr.copy());
+        p.explicitAddrLen = explicitAddrLen;
         p.setProto(proto);
         p.setPayload(payload.copy());
         return p;

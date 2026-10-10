@@ -80,6 +80,7 @@ public class ArpPacket extends AbstractPacket {
         // fill
         hardwareSize = senderMac.length();
         protocolSize = senderIp.length();
+        if (hardwareSize > 255 || protocolSize > 255) throw new IllegalArgumentException("ARP address too long");
 
         // generate
         return ByteArray.allocate(8)

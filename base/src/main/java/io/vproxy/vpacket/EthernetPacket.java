@@ -48,7 +48,6 @@ public class EthernetPacket extends AbstractPacket {
         } else {
             packet = new PacketBytes();
         }
-        packet.recordParent(this);
         if (allowPartial && packet instanceof PartialPacket) {
             err = ((PartialPacket) packet).initPartial(data);
             if (err == null) {
@@ -66,8 +65,8 @@ public class EthernetPacket extends AbstractPacket {
                 return err;
             }
         }
+        linkChild(this.packet, packet);
         this.packet = packet;
-
         this.raw = raw;
         return null;
     }
@@ -76,6 +75,7 @@ public class EthernetPacket extends AbstractPacket {
         if (bytes.length() < (6 /*dst*/ + 6 /*src*/ + 2 /*type*/)) {
             return "input packet length too short for a ethernet packet";
         }
+        checkChild(packet);
         dst = new MacAddress(bytes.sub(0, 6));
         src = new MacAddress(bytes.sub(6, 6));
         type = bytes.uint16(12);
@@ -90,8 +90,7 @@ public class EthernetPacket extends AbstractPacket {
             type = bytes.uint16(16);
         }
         if (packet != null) {
-            this.packet = packet;
-            packet.recordParent(this);
+            setPacket(packet);
         }
         return null;
     }
@@ -245,7 +244,7 @@ public class EthernetPacket extends AbstractPacket {
     }
 
     public void setPacket(AbstractPacket packet) {
-        clearRawPacket();
+        replaceChild(this.packet, packet);
         this.packet = packet;
     }
 

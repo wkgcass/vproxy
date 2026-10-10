@@ -11,6 +11,8 @@ public class DHCPOption {
         if (content == null) {
             content = ByteArray.allocate(len);
         }
+        len = content.length();
+        if (len > 255) throw new IllegalArgumentException("DHCP option too large");
         return ByteArray.allocate(2)
             .set(0, type).set(1, (byte) len)
             .concat(content);

@@ -92,31 +92,29 @@ public class SwitchUtils {
             return; // only handle syn and syn-ack
         }
         if (pkb.ensurePartialPacketParsed()) return;
-        if (tcp.getOptions() == null) {
-            tcp.setOptions(new ArrayList<>(1));
-        }
-        boolean foundMss = false;
-        for (TcpPacket.TcpOption opt : tcp.getOptions()) {
+        var options = tcp.getOptions();
+        int optionCount = 0;
+        for (TcpPacket.TcpOption opt : options) {
+            if (opt.getKind() == Consts.TCP_OPTION_END) break;
             if (opt.getKind() == Consts.TCP_OPTION_MSS) {
-                foundMss = true;
                 int originalMss = opt.getData().uint16(0);
                 if (originalMss > maxMss) {
                     assert Logger.lowLevelDebug("tcp mss updated from " + originalMss + " to " + maxMss);
                     opt.setData(ByteArray.allocate(2).int16(0, maxMss));
                 }
-                break;
+                return;
             }
-        }
-        if (foundMss) {
-            return;
+            ++optionCount;
         }
         // need to add mss
         assert Logger.lowLevelDebug("add tcp mss: " + maxMss);
         TcpPacket.TcpOption opt = new TcpPacket.TcpOption(tcp);
         opt.setKind(Consts.TCP_OPTION_MSS);
         opt.setData(ByteArray.allocate(2).int16(0, maxMss));
-        tcp.getOptions().add(opt);
-        tcp.clearRawPacket();
+        // The serializer supplies EOL and padding after the last real option.
+        var updated = new ArrayList<>(options.subList(0, optionCount));
+        updated.add(opt);
+        tcp.setOptions(updated);
         if (ip instanceof Ipv4Packet) {
             tcp.buildIPv4TcpPacket((Ipv4Packet) ip, AbstractPacket.FLAG_CHECKSUM_UNNECESSARY);
         } else {

@@ -251,6 +251,9 @@ public class PacketBuffer extends PacketDataBuffer implements WithUserData {
     }
 
     public void replacePacket(AbstractIpPacket pkt) {
+        if (this.pkt != null && this.pkt.getPacket() == pkt) {
+            this.pkt.setPacket(null);
+        }
         clearPackets();
         this.flags = FLAG_IP;
         this.ipPkt = pkt;

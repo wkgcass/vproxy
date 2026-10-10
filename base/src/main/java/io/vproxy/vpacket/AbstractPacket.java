@@ -64,6 +64,28 @@ public abstract class AbstractPacket {
 
     protected abstract void __updateChildrenChecksum();
 
+    protected final void replaceChild(AbstractPacket previous, AbstractPacket next) {
+        checkChild(next);
+        clearRawPacket();
+        linkChild(previous, next);
+    }
+
+    protected final void linkChild(AbstractPacket previous, AbstractPacket next) {
+        if (previous != null && previous.parentPacket == this) {
+            previous.parentPacket = null;
+        }
+        if (next != null) next.recordParent(this);
+    }
+
+    protected final void checkChild(AbstractPacket next) {
+        if (next != null && next.parentPacket != null && next.parentPacket != this) {
+            throw new IllegalStateException("detach the packet from its current parent before attaching it");
+        }
+        for (AbstractPacket ancestor = this; next != null && ancestor != null; ancestor = ancestor.parentPacket) {
+            if (ancestor == next) throw new IllegalArgumentException("packet cannot contain itself");
+        }
+    }
+
     protected final void recordParent(AbstractPacket parentPacket) {
         this.parentPacket = parentPacket;
     }

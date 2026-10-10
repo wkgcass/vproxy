@@ -8,6 +8,11 @@ import io.vproxy.vfd.IPv4;
 import io.vproxy.vfd.IPv6;
 import io.vproxy.vfd.MacAddress;
 import io.vproxy.vpacket.*;
+import io.vproxy.vpacket.dhcp.DHCPOption;
+import io.vproxy.vpacket.dns.DNSClass;
+import io.vproxy.vpacket.dns.DNSResource;
+import io.vproxy.vpacket.dns.DNSType;
+import io.vproxy.vpacket.dns.Formatter;
 import io.vproxy.vpacket.icmpv6.NeighborAdvertisementPacket;
 import io.vproxy.vpacket.icmpv6.NeighborSolicitationPacket;
 import io.vproxy.vpacket.icmpv6.NdpOption;
@@ -25,6 +30,86 @@ import java.util.function.Supplier;
 import static org.junit.Assert.*;
 
 public class TestPacket {
+    @Test
+    public void replacingAChildTransfersCacheInvalidation() {
+        var first = genIpv4();
+        var second = genIpv4();
+        var moved = new PacketBytes(ByteArray.from(1));
+        var replacement = new PacketBytes(ByteArray.from(2));
+        first.setPacket(253, moved);
+        var oldFirstRaw = first.getRawPacket(0);
+        var oldSecondRaw = second.getRawPacket(0);
+        var originalChild = second.getPacket();
+        int originalProtocol = second.getProtocol();
+        try {
+            second.setPacket(253, moved);
+            fail("a child must be detached before assigning it to another parent");
+        } catch (IllegalStateException expected) {
+            assertSame(moved, first.getPacket());
+            assertSame(originalChild, second.getPacket());
+            assertEquals(originalProtocol, second.getProtocol());
+            assertSame(oldFirstRaw, first.getRawPacket(0));
+            assertSame(oldSecondRaw, second.getRawPacket(0));
+        }
+        first.setPacket(253, replacement);
+        second.setPacket(253, moved);
+        var firstRaw = first.getRawPacket(0);
+        var secondRaw = second.getRawPacket(0);
+        moved.setBytes(ByteArray.from(3));
+        assertSame(firstRaw, first.getRawPacket(0));
+        assertNotSame(secondRaw, second.getRawPacket(0));
+        replacement.setBytes(ByteArray.from(4));
+        assertNotSame(firstRaw, first.getRawPacket(0));
+
+        first.setPacket(253, new PacketBytes(ByteArray.from(5)));
+        second.setPacket(null);
+        second.setPacket(253, new PacketBytes(ByteArray.from(6)));
+        firstRaw = first.getRawPacket(0);
+        secondRaw = second.getRawPacket(0);
+        replacement.setBytes(ByteArray.from(7));
+        moved.setBytes(ByteArray.from(8));
+        assertSame(firstRaw, first.getRawPacket(0));
+        assertSame(secondRaw, second.getRawPacket(0));
+    }
+
+    @Test
+    public void serializedMssFollowsOptionMutation() {
+        Ipv4Packet ip = genIpv4();
+        TcpPacket tcp = new TcpPacket();
+        ip.setPacket(Consts.IP_PROTOCOL_TCP, tcp);
+        var mss = new TcpPacket.TcpOption(tcp);
+        mss.setKind(Consts.TCP_OPTION_MSS);
+        mss.setData(ByteArray.allocate(2).int16(0, 1460));
+        tcp.getOptions().add(mss);
+        int off = ip.getHeaderSize();
+        assertEquals(1460, ip.getRawPacket(0).uint16(off + 22));
+        mss.setData(ByteArray.allocate(2).int16(0, 1200));
+        var bytes = ip.getRawPacket(0);
+        var segment = bytes.sub(off, bytes.length() - off);
+        assertEquals(1200, segment.uint16(22));
+        assertEquals(0, Utils.calculateChecksum(
+            Utils.buildPseudoIPv4Header(ip, Consts.IP_PROTOCOL_TCP, segment.length()), segment));
+    }
+
+    @Test
+    public void truncatedPacketPaddingPreservesPrefixAndRepeatsPatternAcrossBlocks() {
+        byte[] prefix = {1, 2, 3};
+        ByteArray padded = PacketDataBuffer.padToLength(ByteArray.from(prefix), 70_000);
+        assertEquals(70_000, padded.length());
+        assertArrayEquals(prefix, padded.sub(0, prefix.length).toJavaArray());
+        byte[] pattern = PacketDataBuffer.TRUNCATED_PAD_SEQ;
+        for (int i = prefix.length; i < padded.length(); ++i) {
+            assertEquals(pattern[(i - prefix.length) % pattern.length], padded.get(i));
+        }
+
+        PacketDataBuffer packet = new PacketDataBuffer(ByteArray.from(prefix));
+        packet.setAllowTruncatedPacket(true);
+        PacketDataBuffer extended = packet.padTo(11);
+        assertTrue(extended.allowTruncatedPacket());
+        assertSame(extended.pktBuf, extended.fullbuf);
+        assertEquals(11, extended.pktBuf.length());
+    }
+
     MacAddress randomMac() {
         byte[] mac = Utils.allocateByteArrayInitZero(6);
         new Random().nextBytes(mac);
@@ -104,10 +189,9 @@ public class TestPacket {
         ipv6.setDst(randomIpv6());
         Ipv6Packet.ExtHeader h = new Ipv6Packet.ExtHeader();
         h.setNextHeader(233);
-        h.setHdrExtLen(10);
-        h.setOther(randomPacket(8 - 2 + 10).getBytes());
+        h.setOther(randomPacket(14).getBytes());
         ipv6.setExtHeaders(Collections.singletonList(h));
-        ipv6.setPacket(randomPacket(75 - (8 + 10)));
+        ipv6.setPacket(randomPacket(75 - 16));
         return ipv6;
     }
 
@@ -326,7 +410,6 @@ public class TestPacket {
         sll2.setIfIndex(0xfedcba98L);
         sll2.setAddrType(1);
         sll2.setType(LinuxCookedV2Packet.TYPE_SND);
-        sll2.setAddrLen(6);
         sll2.setAddr(ByteArray.fromHexString("001122334455"));
         sll2.setPayload(genIpv4());
 
@@ -534,6 +617,39 @@ public class TestPacket {
     }
 
     @Test
+    public void cookedAddressLengthDistinguishesAddressesFromCaptureSlots() {
+        var sll = new LinuxCookedPacket();
+        sll.setPayload(new PacketBytes(ByteArray.allocate(0)));
+        sll.setAddr(ByteArray.allocate(6));
+        assertEquals(6, sll.getRawPacket(0).uint16(4));
+        sll.setAddr(ByteArray.allocate(8));
+        assertEquals(8, sll.getRawPacket(0).uint16(4));
+
+        var sll2 = new LinuxCookedV2Packet();
+        sll2.setPayload(new PacketBytes(ByteArray.allocate(0)));
+        sll2.setAddrLen(20);
+        sll2.setAddr(ByteArray.allocate(8));
+        assertEquals(20, sll2.copy().getRawPacket(0).uint8(11));
+    }
+
+    @Test
+    public void pcapLengthsFollowPacketEditsAndPreserveTruncation() {
+        var payload = new PacketBytes(ByteArray.allocate(6));
+        var complete = new PcapPacket(0, 0, 9, 9);
+        complete.setPacket(payload);
+        var saved = complete.build();
+        assertEquals(6, saved.int32ReverseNetworkByteOrder(8));
+        assertEquals(6, saved.int32ReverseNetworkByteOrder(12));
+        var truncated = new PcapPacket(0, 0, 6, 12);
+        truncated.setPacket(payload);
+        assertEquals(12, truncated.build().int32ReverseNetworkByteOrder(12));
+        payload.setBytes(ByteArray.allocate(15));
+        saved = truncated.build();
+        assertEquals(15, saved.int32ReverseNetworkByteOrder(8));
+        assertEquals(15, saved.int32ReverseNetworkByteOrder(12));
+    }
+
+    @Test
     public void pcapBuild() {
         var packets = new ArrayList<AbstractPacket>();
         for (int i = 0; i < 100; ++i) {
@@ -612,6 +728,89 @@ public class TestPacket {
             "ether,dl_dst=52:54:00:02:54:02,dl_src=00:0e:0c:4c:f4:c4," +
             "ip,nw_src=172.17.219.5,nw_dst=172.17.219.6,icmp",
             ether.description());
+    }
+
+    @Test
+    public void ipv6MssReplacementAndPayloadGrowth() {
+        var original = ByteArray.allocateInitZero(64)
+            .set(0, (byte) 0x60).int16(4, 24).set(6, (byte) Consts.IP_PROTOCOL_TCP)
+            .int16(52, 0x6002).int32(60, 0x020405b4);
+        var ip = new Ipv6Packet();
+        assertNull(ip.from(new PacketDataBuffer(original)));
+        var tcp = (TcpPacket) ip.getPacket();
+        tcp.getOptions().getFirst().setData(ByteArray.allocate(2).int16(0, 1200));
+        var modified = ip.getRawPacket(0);
+        assertEquals(1200, modified.uint16(62));
+        assertEquals(24, modified.uint16(4));
+        assertEquals(64, modified.length());
+
+        tcp.setData(ByteArray.from(1, 2, 3));
+        var withData = ip.getRawPacket(0);
+        assertEquals(27, ip.getPayloadLength());
+        assertEquals(withData.length() - 40, withData.uint16(4));
+        assertNull(new Ipv6Packet().from(new PacketDataBuffer(withData)));
+    }
+
+    @Test
+    public void extensionAndUdpLengthsFollowChildEdits() {
+        var ip = genIpv6();
+        var udp = new UdpPacket();
+        var data = new PacketBytes(ByteArray.from(1, 2, 3));
+        udp.setData(data);
+        udp.setLength(99);
+        ip.setPacket(Consts.IP_PROTOCOL_UDP, udp);
+        var raw = ip.getRawPacket(0);
+        assertEquals(27, raw.uint16(4)); // 16 extension + 8 UDP + 3 data
+        assertEquals(1, raw.uint8(41));
+        assertEquals(11, raw.uint16(60));
+
+        var parsed = new Ipv6Packet();
+        assertNull(parsed.from(new PacketDataBuffer(raw)));
+        var parsedUdp = (UdpPacket) parsed.getPacket();
+        ((PacketBytes) parsedUdp.getData()).setBytes(ByteArray.allocate(12));
+        parsed.getExtHeaders().getFirst().setOther(ByteArray.allocate(22));
+        var resized = parsed.getRawPacket(0);
+        assertEquals(64, parsed.getHeaderSize());
+        assertEquals(2, resized.uint8(41));
+        assertEquals(20, resized.uint16(68));
+        assertEquals(44, resized.uint16(4));
+        assertEquals(resized.length() - 40, parsed.getPayloadLength());
+        assertNull(new Ipv6Packet().from(new PacketDataBuffer(resized)));
+    }
+
+    @Test
+    public void fragmentAndAuthenticationHeaderLengths() {
+        var raw = ByteArray.allocateInitZero(40).set(0, (byte) 0x60).int16(4, 28).set(6, (byte) 44)
+            .concat(ByteArray.allocateInitZero(8).set(0, (byte) 51))
+            .concat(ByteArray.allocateInitZero(16).set(0, (byte) 50).set(1, (byte) 2))
+            .concat(ByteArray.from(10, 11, 12, 13));
+        var ip = new Ipv6Packet();
+        assertNull(ip.from(new PacketDataBuffer(raw)));
+        assertEquals(2, ip.getExtHeaders().size());
+        assertEquals(64, ip.getHeaderSize());
+        assertEquals(50, ip.getProtocol());
+        ip.getExtHeaders().getLast().setOther(ByteArray.allocateInitZero(22));
+        var rebuilt = ip.copy().getRawPacket(0);
+        assertEquals(0, rebuilt.uint8(41)); // Fragment reserved byte
+        assertEquals(4, rebuilt.uint8(49)); // 24 bytes / 4 - 2
+        assertEquals(36, rebuilt.uint16(4));
+    }
+
+    @Test
+    public void optionAndResourceLengthsFollowSerializedData() throws Exception {
+        var option = new DHCPOption();
+        option.deserialize(ByteArray.from(42, 3, 1, 2, 3));
+        option.len = 1;
+        assertEquals(ByteArray.from(42, 3, 1, 2, 3), option.serialize());
+
+        var record = new DNSResource();
+        record.name = "";
+        record.type = DNSType.A;
+        record.clazz = DNSClass.IN;
+        record.rdataBytes = ByteArray.from(192, 0, 2, 1);
+        var bytes = Formatter.formatResource(record);
+        assertEquals(4, bytes.uint16(9));
+        assertEquals(15, bytes.length());
     }
 
     @Test

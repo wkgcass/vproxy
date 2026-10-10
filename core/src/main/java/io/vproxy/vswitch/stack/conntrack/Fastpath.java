@@ -41,6 +41,9 @@ public class Fastpath {
         } else {
             ether.setType(Consts.ETHER_TYPE_IPv6);
         }
+        if (pkb.pkt != null && pkb.pkt.getPacket() == pkb.ipPkt) {
+            pkb.pkt.setPacket(null);
+        }
         ether.setPacket(pkb.ipPkt);
         pkb.replacePacket(ether);
         return true;

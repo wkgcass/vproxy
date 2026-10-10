@@ -545,6 +545,27 @@ public class TestSwitch {
     }
 
     @Test
+    public void addedMssIsVisibleAfterParsingSynWithEol() throws Exception {
+        var frame = buildTcp("aa:bb:cc:dd:ee:00", "192.168.1.1", 1234,
+            "aa:bb:cc:dd:ee:01", "192.168.1.2", 443, 100);
+        var tcp = (TcpPacket) ((AbstractIpPacket) frame.getPacket()).getPacket();
+        var end = new TcpPacket.TcpOption(tcp);
+        end.setKind(Consts.TCP_OPTION_END);
+        tcp.setOptions(java.util.List.of(end));
+        var incoming = new EthernetPacket();
+        assertNull(incoming.from(new PacketDataBuffer(frame.getRawPacket(0)), true));
+        eth0.getParams().setBaseMTU(1500);
+        SwitchUtils.checkAndUpdateMss(PacketBuffer.fromPacket(sw.getNetwork(1), incoming), eth0);
+
+        var received = new EthernetPacket();
+        assertNull(received.from(new PacketDataBuffer(incoming.getRawPacket(0))));
+        var result = (TcpPacket) ((AbstractIpPacket) received.getPacket()).getPacket();
+        assertEquals(24, result.getDataOffset());
+        assertEquals(Consts.TCP_OPTION_MSS, result.getOptions().getFirst().getKind());
+        assertEquals(1500 - eth0.getOverhead() - 40, result.getOptions().getFirst().getData().uint16(0));
+    }
+
+    @Test
     public void tcpRst() throws Exception {
         var net1 = sw.getNetwork(1);
         net1.ips.add(IP.from("192.168.1.198"), new MacAddress("00:00:00:00:00:01"), new Annotations());

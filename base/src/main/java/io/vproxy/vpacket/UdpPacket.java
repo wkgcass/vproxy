@@ -34,6 +34,7 @@ public class UdpPacket extends TransportPacket {
         if (level > LEVEL_KEY_FIELDS) {
             PacketBytes pktBytes = new PacketBytes();
             pktBytes.from(new PacketDataBuffer(bytes.sub(8, bytes.length() - 8)));
+            linkChild(data, pktBytes);
             data = pktBytes;
         }
         return null;
@@ -63,6 +64,7 @@ public class UdpPacket extends TransportPacket {
         }
         PacketBytes pktBytes = new PacketBytes();
         pktBytes.from(new PacketDataBuffer(bytes.sub(8, bytes.length() - 8)));
+        linkChild(data, pktBytes);
         data = pktBytes;
 
         this.raw = raw;
@@ -76,23 +78,24 @@ public class UdpPacket extends TransportPacket {
     }
 
     private ByteArray buildCommonPart(int flags) {
+        ByteArray payload = data.getRawPacket(flags);
+        if (payload.length() > 0xffff - 8) throw new IllegalArgumentException("UDP payload too large");
+        length = 8 + payload.length();
         ByteArray ret = ByteArray.allocate(8);
         ret.int16(0, srcPort);
         ret.int16(2, dstPort);
         ret.int16(4, length);
         ret.int16(6, 0); // leave the checksum empty
-        ret = ret.concat(data.getRawPacket(flags));
-        return ret;
+        return ret.concat(payload);
     }
 
     public ByteArray buildIPv4UdpPacket(Ipv4Packet ipv4, int flags) {
         var common = buildCommonPart(flags);
 
         var pseudo = Utils.buildPseudoIPv4Header(ipv4, Consts.IP_PROTOCOL_UDP, common.length());
-        var toCalculate = pseudo.concat(common);
 
         if ((flags & FLAG_CHECKSUM_UNNECESSARY) == 0) {
-            checksum = Utils.calculateChecksum(toCalculate, toCalculate.length());
+            checksum = Utils.calculateChecksum(pseudo, common);
 
             if (checksum == 0) {
                 checksum = 0xffff;
@@ -113,10 +116,9 @@ public class UdpPacket extends TransportPacket {
         var common = buildCommonPart(flags);
 
         var pseudo = Utils.buildPseudoIPv6Header(ipv6, Consts.IP_PROTOCOL_UDP, common.length());
-        var toCalculate = pseudo.concat(common);
 
         if ((flags & FLAG_CHECKSUM_UNNECESSARY) == 0) {
-            checksum = Utils.calculateChecksum(toCalculate, toCalculate.length());
+            checksum = Utils.calculateChecksum(pseudo, common);
 
             if (checksum == 0) {
                 checksum = 0xffff;
@@ -146,8 +148,7 @@ public class UdpPacket extends TransportPacket {
     protected void updateChecksumWithIPv4(Ipv4Packet ipv4) {
         raw.pktBuf.int16(6, 0);
         var pseudo = Utils.buildPseudoIPv4Header(ipv4, Consts.IP_PROTOCOL_UDP, raw.pktBuf.length());
-        var toCalculate = pseudo.concat(raw.pktBuf);
-        var cksum = Utils.calculateChecksum(toCalculate, toCalculate.length());
+        var cksum = Utils.calculateChecksum(pseudo, raw.pktBuf);
 
         if (cksum == 0) {
             cksum = 0xffff;
@@ -161,8 +162,7 @@ public class UdpPacket extends TransportPacket {
     protected void updateChecksumWithIPv6(Ipv6Packet ipv6) {
         raw.pktBuf.int16(6, 0);
         var pseudo = Utils.buildPseudoIPv6Header(ipv6, Consts.IP_PROTOCOL_UDP, raw.pktBuf.length());
-        var toCalculate = pseudo.concat(raw.pktBuf);
-        var cksum = Utils.calculateChecksum(toCalculate, toCalculate.length());
+        var cksum = Utils.calculateChecksum(pseudo, raw.pktBuf);
 
         if (cksum == 0) {
             cksum = 0xffff;
@@ -241,13 +241,12 @@ public class UdpPacket extends TransportPacket {
     }
 
     public void setData(AbstractPacket data) {
-        clearRawPacket();
+        replaceChild(this.data, data);
         this.data = data;
     }
 
     public void setData(ByteArray data) {
-        clearRawPacket();
-        this.data = new PacketBytes(data);
+        setData(new PacketBytes(data));
         this.length = data.length() + 8;
     }
 
