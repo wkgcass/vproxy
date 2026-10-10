@@ -15,6 +15,21 @@ public class DirectByteBuffer extends ByteBufferEx {
         this.seg = MemorySegment.ofBuffer(buffer);
     }
 
+    // Reuses a segment that was created over the full allocation. ofBuffer sizes
+    // its view from limit - position, so it must not be re-derived from a buffer
+    // whose cursor may already have been moved by a previous borrower.
+    DirectByteBuffer(ByteBuffer buffer, MemorySegment segment) {
+        super(buffer);
+        this.seg = segment;
+    }
+
+    @Override
+    protected ByteBuffer checkedBuffer() {
+        if (cleaned) throw new IllegalStateException("direct buffer has been released");
+        return buffer;
+    }
+
+    /** The returned view may only be used until this handle is cleaned. */
     @Override
     public ByteBuffer realBuffer() {
         if (cleaned) {
@@ -23,8 +38,15 @@ public class DirectByteBuffer extends ByteBufferEx {
         return buffer;
     }
 
+    /** The returned segment has the same borrowing lifetime as realBuffer(). */
     public MemorySegment getMemorySegment() {
+        checkedBuffer();
         return seg;
+    }
+
+    // A rejected cache view never acquired ownership of the allocation.
+    void discardCacheView() {
+        cleaned = true;
     }
 
     @Override

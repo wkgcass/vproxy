@@ -28,6 +28,7 @@ import org.junit.runners.Suite;
     TestRingBufferHandlerLifecycle.class,
     TestPerformanceRegressions.class,
     TestDatagramDeferredConfig.class,
+    TestDirectBufferCacheLifecycle.class,
     TestConnectionReadBackpressure.class,
     TestHttpServer.class,
     TestHttpClient.class,

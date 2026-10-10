@@ -21,6 +21,10 @@ public class DirectMemoryUtils {
 
     private static final int BUF_POOL_SIZE = 128;
 
+    // The pools hold DirectByteBuffers that are never handed out directly: a
+    // cached buffer is the storage view for the next lease. On return the handle
+    // is retired and replaced by a new storage view over the same buffer and
+    // MemorySegment, so a repeated clean cannot put a live borrower back.
     // iOS hosts run under a tight process memory cap: do not even
     // instantiate the pools there
     private static ConcurrentObjectPool<DirectByteBuffer> pool() {
@@ -283,21 +287,25 @@ public class DirectMemoryUtils {
         if (buffers == null) {
             return false;
         }
-        boolean ret = buffers.add(buf);
+        // The handle itself is retired by the caller, so put a fresh storage view
+        // over the same backing buffer and segment into the cache instead.
+        var view = new DirectByteBuffer(buf.realBuffer(), buf.getMemorySegment());
+        boolean ret = buffers.add(view);
         if (ret) {
             directMemoryCacheStoredCount.incr(1);
         } else {
+            view.discardCacheView();
             directMemoryCacheFailedStoringCount.incr(1);
         }
         return ret;
     }
 
     public static DirectByteBuffer allocateDirectBuffer(int size) {
-        DirectByteBuffer directByteBuffer = getBufferCache(size);
-        if (!POOL_DISABLED && directByteBuffer != null) {
+        DirectByteBuffer cached = getBufferCache(size);
+        if (!POOL_DISABLED && cached != null) {
             assert Logger.lowLevelDebug("cached direct buffer retrieved: " + size);
-            directByteBuffer.limit(directByteBuffer.capacity()).position(0);
-            return directByteBuffer;
+            cached.limit(cached.capacity()).position(0);
+            return cached;
         }
         ByteBuffer buf = ByteBuffer.allocateDirect(size);
         GlobalInspection.getInstance().directBufferAllocate(buf.capacity());
@@ -314,7 +322,9 @@ public class DirectMemoryUtils {
             boolean succeeded = releaseBufferCache(buffer);
             if (succeeded) {
                 assert Logger.lowLevelDebug("direct buffer cached: " + buffer.capacity());
-                return false;
+                // The cache owns the backing buffer now. Retire this handle
+                // so repeated clean cannot return a live borrower to the pool.
+                return true;
             }
         }
         assert Logger.lowLevelDebug("is direct buffer, do clean");

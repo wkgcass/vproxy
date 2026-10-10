@@ -18,55 +18,59 @@ public class ByteBufferEx {
     public void clean() {
     }
 
+    protected ByteBuffer checkedBuffer() {
+        return buffer;
+    }
+
     public int capacity() {
-        return buffer.capacity();
+        return checkedBuffer().capacity();
     }
 
     public int limit() {
-        return buffer.limit();
+        return checkedBuffer().limit();
     }
 
     public ByteBufferEx limit(int limit) {
-        buffer.limit(limit);
+        checkedBuffer().limit(limit);
         return this;
     }
 
     public int position() {
-        return buffer.position();
+        return checkedBuffer().position();
     }
 
     public ByteBufferEx position(int position) {
-        buffer.position(position);
+        checkedBuffer().position(position);
         return this;
     }
 
     public ByteBufferEx get(byte[] dst, int off, int len) {
-        buffer.get(dst, off, len);
+        checkedBuffer().get(dst, off, len);
         return this;
     }
 
     public ByteBufferEx put(ByteBufferEx src) {
-        buffer.put(src.buffer);
+        checkedBuffer().put(src.checkedBuffer());
         return this;
     }
 
     public ByteBufferEx put(byte[] bytes) {
-        buffer.put(bytes);
+        checkedBuffer().put(bytes);
         return this;
     }
 
     public ByteBufferEx flip() {
-        buffer.flip();
+        checkedBuffer().flip();
         return this;
     }
 
     public ByteBufferEx putLong(long l) {
-        buffer.putLong(l);
+        checkedBuffer().putLong(l);
         return this;
     }
 
     public ByteBufferEx get(byte[] array) {
-        buffer.get(array);
+        checkedBuffer().get(array);
         return this;
     }
 }
