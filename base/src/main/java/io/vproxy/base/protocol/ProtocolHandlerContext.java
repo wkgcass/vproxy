@@ -36,6 +36,11 @@ public class ProtocolHandlerContext<T> {
     }
 
     void doWrite() {
+        if (connection.isClosed()) {
+            bytesSeq.clear();
+            chnl = null;
+            return;
+        }
         assert Logger.lowLevelDebug("#" + hashCode() + " ::: doWrite with chnl=" + (chnl == null ? "null" : "used=" + chnl.used()) + ", bytesSeq.size=" + bytesSeq.size());
 
         // doWrite() should consider ET writable handler
@@ -87,6 +92,10 @@ public class ProtocolHandlerContext<T> {
     public void write(ByteArray bytes) {
         if (connection.isClosed()) {
             Logger.error(LogType.IMPROPER_USE, "connection " + connection + " is already closed but still trying to write data");
+            return;
+        }
+        if (connection.isWriteClosed()) {
+            Logger.error(LogType.IMPROPER_USE, "connection " + connection + " has closed its write side but still trying to write data");
             return;
         }
         if (bytes.length() == 0)

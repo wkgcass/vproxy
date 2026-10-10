@@ -82,7 +82,7 @@ public class WebSocksProtocolHandler implements ProtocolHandler<Tuple<WebSocksPr
         private final Supplier<ProtocolHandlerContext<Tuple<WebSocksProxyContext, Callback<Connector, IOException>>>> rootCtxGetter;
 
         protected WebSocksHttpProtocolHandler(Supplier<ProtocolHandlerContext<Tuple<WebSocksProxyContext, Callback<Connector, IOException>>>> rootCtxGetter) {
-            super(new HttpReqParser.Params().setHeadersOnly(true));
+            super(WebSocksUtils.handshakeLimits(new HttpReqParser.Params()));
             this.rootCtxGetter = rootCtxGetter;
         }
 

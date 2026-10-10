@@ -37,7 +37,7 @@ public class WebSocksProxyAgentConnectorProvider implements Socks5ConnectorProvi
         class WebSocksClientHandshakeHandler implements ConnectableConnectionHandler {
             private final String domainOfProxy;
             private final boolean isEncrypted;
-            private final HttpRespParser httpRespParser = new HttpRespParser(new HttpRespParser.Params().setHeadersOnly(true));
+            private final HttpRespParser httpRespParser = new HttpRespParser(WebSocksUtils.handshakeLimits(new HttpRespParser.Params()));
 
             WebSocksClientHandshakeHandler(String domainOfProxy, boolean isEncrypted) {
                 this.domainOfProxy = domainOfProxy;
@@ -211,7 +211,7 @@ public class WebSocksProxyAgentConnectorProvider implements Socks5ConnectorProvi
             if (!usePooledConnection) {
                 // start handshaking if the connection is not pooled
                 step = 1;
-                httpRespParser = new HttpRespParser(new HttpRespParser.Params().setHeadersOnly(true));
+                httpRespParser = new HttpRespParser(WebSocksUtils.handshakeLimits(new HttpRespParser.Params()));
                 CommonProcess.sendUpgrade(ctx, domainOfProxy, user, pass, isEncrypted);
             } else {
                 // otherwise, send the WebSocket frame

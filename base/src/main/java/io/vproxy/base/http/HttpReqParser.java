@@ -19,6 +19,11 @@ public class HttpReqParser extends AbstractParser<Request> implements IHttpParse
     private final HttpParserHelper helper;
     private RequestBuilder req;
     private final Params params;
+    private int errorStatusCode = 400;
+
+    public int getErrorStatusCode() {
+        return errorStatusCode;
+    }
 
     public HttpReqParser() {
         this(new Params());
@@ -76,11 +81,16 @@ public class HttpReqParser extends AbstractParser<Request> implements IHttpParse
 
         int newState;
         try {
+            helper.beforeHeaderByte(state, b);
             if (state <= 3) {
                 newState = handlers[state].handle(b);
             } else {
                 newState = helper.doSwitch(b);
             }
+        } catch (HttpParserException e) {
+            errorMessage = e.getMessage();
+            errorStatusCode = e.statusCode;
+            return -1;
         } catch (Exception e) {
             errorMessage = e.getMessage();
             return -1;
@@ -158,5 +168,10 @@ public class HttpReqParser extends AbstractParser<Request> implements IHttpParse
         public Params setHeadersOnly(boolean headersOnly) {
             return (Params) super.setHeadersOnly(headersOnly);
         }
+
+        @Override public Params setMaxInitialLineBytes(int value) { return (Params) super.setMaxInitialLineBytes(value); }
+        @Override public Params setMaxHeaderLineBytes(int value) { return (Params) super.setMaxHeaderLineBytes(value); }
+        @Override public Params setMaxHeaderBytes(int value) { return (Params) super.setMaxHeaderBytes(value); }
+        @Override public Params setMaxHeaderCount(int value) { return (Params) super.setMaxHeaderCount(value); }
     }
 }

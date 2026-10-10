@@ -41,8 +41,11 @@ public class ProtocolConnectionHandler implements ConnectionHandler {
     @Override
     public void remoteClosed(ConnectionHandlerContext ctx) {
         assert Logger.lowLevelDebug("ProtocolConnectionHandler.remoteClosed: " + pctx);
-        // the connection is closed
-        // we directly close the connection here regardless of data loss
+        if (ctx.connection.isWriteClosed() && !ctx.connection.isRealWriteClosed()) {
+            // A local shutdown is already waiting for queued output. Its completion
+            // closes the connection now that the peer has finished sending.
+            return;
+        }
         ctx.connection.close();
         closed(ctx);
     }
