@@ -16,6 +16,22 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
         }
 
         @Override
+        public void drainedET() {
+            Throwable failure = null;
+            try {
+                triggerDrained();
+            } catch (RuntimeException | Error e) {
+                failure = e;
+            }
+            try {
+                notifyTransportDrained();
+            } catch (RuntimeException | Error e) {
+                failure = recordFailure(failure, e);
+            }
+            throwIfFailed(failure);
+        }
+
+        @Override
         public void writableET() {
             generalUnwrap();
         }
@@ -32,6 +48,35 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
     private boolean triggerWritable = false;
 
     private IOException exceptionToThrow = null;
+    private boolean transportEnded = false;
+    private boolean decoderClosed;
+    private boolean awaitingDrain;
+    private IOException transportException = null;
+
+    private boolean hasPendingPlaintext() {
+        return plainBufferForApp.used() != 0 || !intermediateBuffers.isEmpty();
+    }
+
+    private void notifyTransportDrained() {
+        if (awaitingDrain && !hasPendingPlaintext()) {
+            awaitingDrain = false;
+            triggerWritable();
+        }
+    }
+
+    private int transportEndResult() throws IOException {
+        if (hasPendingPlaintext()) return 0;
+        if (transportException != null) throw transportException;
+        return -1;
+    }
+
+    protected final void closeDecoder(IOException cause) {
+        // A transport EOF can leave ciphertext to decode. At close_notify only plaintext remains to deliver.
+        decoderClosed = true;
+        transportEnded = true;
+        transportException = cause;
+        awaitingDrain = hasPendingPlaintext();
+    }
 
     public AbstractUnwrapRingBuffer(ByteBufferRingBuffer plainBufferForApp) {
         this.plainBufferForApp = plainBufferForApp;
@@ -51,16 +96,34 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
     @Override
     public int storeBytesFrom(ReadableByteStream channel) throws IOException {
         checkException();
+        if (transportEnded) return transportEndResult();
         int len = 0;
-        while (true) {
-            int read = encryptedBufferForInput.storeBytesFrom(channel);
+        while (!transportEnded) {
+            int read;
+            int bufferedBeforeRead = encryptedBufferForInput.used();
+            try {
+                read = encryptedBufferForInput.storeBytesFrom(channel);
+            } catch (IOException e) {
+                // Decoded bytes may still be in the app buffer and staging.
+                // Reporting the reset now makes Proxy release those buffers.
+                transportEnded = true;
+                transportException = e;
+                // A wrapped ring can commit its first contiguous read before
+                // the second read fails. Decode those committed bytes too.
+                len += encryptedBufferForInput.used() - bufferedBeforeRead;
+                generalUnwrap();
+                awaitingDrain = hasPendingPlaintext();
+                return len != 0 ? len : transportEndResult();
+            }
             if (read == 0) {
                 break; // maybe the buffer is full
             }
             if (read == -1) {
+                transportEnded = true;
+                awaitingDrain = hasPendingPlaintext();
                 assert Logger.lowLevelDebug("reading from remote return -1");
                 if (len == 0) {
-                    return -1;
+                    return transportEndResult();
                 } else {
                     break;
                 }
@@ -95,6 +158,19 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
         return intermediateBuffers.size();
     }
 
+    /** Authenticated/decoded bytes still awaiting consumption, including staging. */
+    public int pendingPlaintextBytes() {
+        int bytes = plainBufferForApp.used();
+        for (ByteBufferRingBuffer buf : intermediateBuffers) {
+            bytes += buf.used();
+        }
+        return bytes;
+    }
+
+    public int pendingEncryptedBytes() {
+        return encryptedBufferForInput.used();
+    }
+
     protected ByteBuffer getTemporaryBuffer(int cap) {
         if (temporaryBuffer != null && temporaryBuffer.capacity() >= cap) {
             temporaryBuffer.limit(temporaryBuffer.capacity()).position(0);
@@ -124,13 +200,22 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
         try {
             _generalUnwrap();
         } finally {
-            if (triggerWritable) {
-                triggerWritable = false;
-                triggerWritable();
+            try {
+                if (triggerWritable) {
+                    triggerWritable = false;
+                    if (!transportEnded) triggerWritable();
+                }
+                notifyTransportDrained();
+            } finally {
+                assert Logger.lowLevelDebug("generalUnwrap is not operating now");
+                setOperating(false);
             }
-            assert Logger.lowLevelDebug("generalUnwrap is not operating now");
-            setOperating(false);
         }
+    }
+
+    private boolean canDecode() {
+        return !decoderClosed && encryptedBufferForInput.used() != 0
+            && intermediateBufferCap() <= MAX_INTERMEDIATE_BUFFER_CAPACITY;
     }
 
     private void _generalUnwrap() {
@@ -139,7 +224,7 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
                 // cannot write
                 && // and
                 // cannot read
-                (encryptedBufferForInput.used() == 0 || intermediateBufferCap() > MAX_INTERMEDIATE_BUFFER_CAPACITY)) {
+                !canDecode()) {
                 return;
             }
 
@@ -166,13 +251,7 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
             //noinspection ConstantConditions
             do {
                 try {
-                    if (encryptedBufferForInput.used() == 0) {
-                        break;
-                    }
-                    // check the intermediate capacity
-                    if (intermediateBufferCap() > MAX_INTERMEDIATE_BUFFER_CAPACITY) {
-                        break; // should not run the operation when capacity reaches the limit
-                    }
+                    if (!canDecode()) break;
                     boolean canDefragment = encryptedBufferForInput.canDefragment();
                     boolean[] underflow = {false};
                     boolean[] errored = {false};
@@ -208,6 +287,7 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
     @Override
     public int writeTo(WritableByteStream channel, int maxBytesToWrite) throws IOException {
         checkException();
+        if (decoderClosed && !hasPendingPlaintext()) throw transportException;
         // proxy the operation from plain buffer
         int bytes = 0;
         while (true) {
@@ -225,6 +305,9 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
 
     @Override
     public int free() {
+        if (transportEnded) {
+            return hasPendingPlaintext() ? 0 : 1;
+        }
         // whether have space to store data is determined by network input buffer
         return encryptedBufferForInput.free();
     }

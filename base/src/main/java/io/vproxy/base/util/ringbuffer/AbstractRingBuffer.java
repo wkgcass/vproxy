@@ -5,6 +5,7 @@ import io.vproxy.base.util.RingBufferETHandler;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.Consumer;
 
 public abstract class AbstractRingBuffer implements RingBuffer {
     private boolean operating = false;
@@ -30,10 +31,40 @@ public abstract class AbstractRingBuffer implements RingBuffer {
         }
     }
 
+    protected void triggerDrained() {
+        throwIfFailed(notifyHandlers(writeOutHandlers(), RingBufferETHandler::drainedET, null));
+    }
+
     protected void triggerWritable() {
-        for (RingBufferETHandler aHandler : handler) {
-            aHandler.writableET();
+        throwIfFailed(notifyHandlers(writeOutHandlers(), RingBufferETHandler::writableET, null));
+    }
+
+    private Set<RingBufferETHandler> writeOutHandlers() {
+        // Outside a ring operation, callbacks can immediately change the set.
+        return !operating && handler.size() > 1 ? getHandlers() : handler;
+    }
+
+    static Throwable notifyHandlers(Set<RingBufferETHandler> handlers, Consumer<RingBufferETHandler> notify,
+                                    Throwable failure) {
+        for (var h : handlers) {
+            try {
+                notify.accept(h);
+            } catch (RuntimeException | Error e) {
+                failure = recordFailure(failure, e);
+            }
         }
+        return failure;
+    }
+
+    static Throwable recordFailure(Throwable first, Throwable next) {
+        if (first == null) return next;
+        if (first != next) first.addSuppressed(next);
+        return first;
+    }
+
+    static void throwIfFailed(Throwable failure) {
+        if (failure instanceof RuntimeException e) throw e;
+        if (failure instanceof Error e) throw e;
     }
 
     @Override

@@ -41,7 +41,10 @@ import java.net.URI;
 import java.net.UnknownHostException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.concurrent.FutureTask;
 
 import static org.junit.Assert.*;
 
@@ -302,6 +305,69 @@ public class TestSSL {
 
     @Test
     public void wrapThenUnwrap() throws Exception {
+        String serverMsg = "Hello Client, I'm Server";
+        String clientMsg = "Hi Server, I'm Client";
+        exchangeMessages("TLSv1.2", serverMsg, clientMsg);
+        assertEquals(clientMsg, serverInputData.toString());
+        assertEquals(serverMsg, clientInputData.toString());
+    }
+
+    @Test(timeout = 15_000)
+    public void tls12CloseNotifyAfterLastRecordPreservesPlaintext() throws Exception {
+        checkCloseNotifyAfterLastRecord("TLSv1.2");
+    }
+
+    @Test(timeout = 15_000)
+    public void tls13CloseNotifyAfterLastRecordPreservesPlaintext() throws Exception {
+        checkCloseNotifyAfterLastRecord("TLSv1.3");
+    }
+
+    private void checkCloseNotifyAfterLastRecord(String protocol) throws Exception {
+        // Leave room for only half of the last record in the application buffer.
+        String prefix = "a".repeat(clientInputData.capacity() - 128);
+        exchangeMessages(protocol, prefix, "ready");
+        var check = new FutureTask<Void>(() -> {
+            sendLastRecordAndCheckDrain(protocol, prefix);
+            return null;
+        });
+        loop.runOnLoop(check);
+        check.get();
+    }
+
+    private void sendLastRecordAndCheckDrain(String protocol, String prefix) throws Exception {
+        assertEquals(prefix.length(), clientUnwrap.used());
+
+        String last = "b".repeat(256);
+        var server = serverUnwrap.getEngine();
+        assertEquals(protocol, server.getSession().getProtocol());
+        var wire = ByteBuffer.allocate(2 * server.getSession().getPacketBufferSize());
+        var data = server.wrap(ByteBuffer.wrap(last.getBytes(StandardCharsets.US_ASCII)), wire);
+        assertEquals(SSLEngineResult.Status.OK, data.getStatus());
+        assertEquals(last.length(), data.bytesConsumed());
+        server.closeOutbound();
+        var alert = server.wrap(ByteBuffer.allocate(0), wire);
+        assertEquals(SSLEngineResult.Status.CLOSED, alert.getStatus());
+        assertTrue(alert.bytesProduced() > 0);
+
+        wire.flip();
+        assertEquals(wire.remaining(), clientUnwrap.storeBytesFrom(ByteArrayChannel.fromFull(wire)));
+        assertTrue(clientUnwrap.getEngine().isInboundDone());
+        var received = ByteArray.allocate(prefix.length() + last.length());
+        assertEquals(prefix.length(), clientUnwrap.writeTo(received.sub(0, prefix.length())));
+        assertEquals(0, clientUnwrap.storeBytesFrom(buf -> {
+            throw new AssertionError("transport read after close_notify");
+        }));
+        assertEquals(last.length(), clientUnwrap.writeTo(received.sub(prefix.length(), last.length())));
+        assertArrayEquals((prefix + last).getBytes(StandardCharsets.US_ASCII), received.toJavaArray());
+        try {
+            clientUnwrap.storeBytesFrom(buf -> 0);
+            fail("expected TLS closure after draining the plaintext");
+        } catch (IOException e) {
+            assertTrue(Utils.isSSLEngineClosed(e));
+        }
+    }
+
+    private void exchangeMessages(String protocol, String serverMsg, String clientMsg) throws Exception {
         KeyStore ks = KeyStore.getInstance("JKS");
         KeyStore ts = KeyStore.getInstance("JKS");
 
@@ -316,7 +382,7 @@ public class TestSSL {
         TrustManagerFactory tmf = TrustManagerFactory.getInstance("SunX509");
         tmf.init(ts);
 
-        SSLContext context = SSLContext.getInstance("TLSv1.2");
+        SSLContext context = SSLContext.getInstance(protocol);
         context.init(kmf.getKeyManagers(), tmf.getTrustManagers(), null);
 
         SSLEngine serverEngine = context.createSSLEngine();
@@ -362,13 +428,10 @@ public class TestSSL {
 
         // set data
 
-        String serverMsg = "Hello Client, I'm Server";
-        String clientMsg = "Hi Server, I'm Client";
-
         var block = new BlockCallback<Void, Exception>();
         loop.runOnLoop(() -> {
-            serverOutputData.storeBytesFrom(ByteArrayChannel.fromFull(serverMsg.getBytes()));
-            clientOutputData.storeBytesFrom(ByteArrayChannel.fromFull(clientMsg.getBytes()));
+            serverOutputData.storeBytesFrom(ByteArrayChannel.fromFull(serverMsg.getBytes(StandardCharsets.US_ASCII)));
+            clientOutputData.storeBytesFrom(ByteArrayChannel.fromFull(clientMsg.getBytes(StandardCharsets.US_ASCII)));
             serverTotalData = serverOutputData.used();
             clientTotalData = clientOutputData.used();
 
@@ -380,9 +443,6 @@ public class TestSSL {
             block.succeeded();
         });
         block.block();
-
-        assertEquals(clientMsg, serverInputData.toString());
-        assertEquals(serverMsg, clientInputData.toString());
     }
 
     void runQ() {

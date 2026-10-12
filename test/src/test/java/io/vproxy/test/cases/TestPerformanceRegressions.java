@@ -118,6 +118,141 @@ public class TestPerformanceRegressions {
     }
 
     @Test
+    public void transportResetDoesNotDiscardDecodedBytesUnderBackpressure() throws Exception {
+        decodedBytesDrainBeforeTransportEnd(true);
+    }
+
+    @Test
+    public void transportEofDoesNotCloseBeforeDecodedBytesDrain() throws Exception {
+        decodedBytesDrainBeforeTransportEnd(false);
+    }
+
+    private void decodedBytesDrainBeforeTransportEnd(boolean fails) throws Exception {
+        // A transparent decoder isolates the transport/staging contract from
+        // TLS: all staged bytes stand for already authenticated plaintext.
+        var sharedPlainBuffer = RingBuffer.allocate(8);
+        var unwrap = new AbstractUnwrapByteBufferRingBuffer(sharedPlainBuffer) {
+            @Override
+            protected void handleEncryptedBuffer(ByteBufferEx input, boolean[] underflow,
+                                                  boolean[] errored, IOException[] exception) {
+                ByteBuffer decoded = ByteBuffer.allocate(input.limit() - input.position());
+                decoded.put(input.realBuffer()).flip();
+                recordIntermediateBuffer(decoded);
+            }
+        };
+        var reset = new IOException("Connection reset by peer");
+        int[] reads = {0};
+        ReadableByteStream source = dst -> {
+            if (reads[0] == 64) {
+                if (fails) throw reset;
+                return -1;
+            }
+            int n = Math.min(dst.remaining(), 64 - reads[0]);
+            for (int i = 0; i < n; ++i) dst.put((byte) reads[0]++);
+            return n;
+        };
+        try {
+            assertEquals(64, unwrap.storeBytesFrom(source));
+            assertEquals(64, unwrap.pendingPlaintextBytes());
+            int[] terminalWakeups = {0};
+            unwrap.addHandler(new io.vproxy.base.util.RingBufferETHandler() {
+                public void readableET() {}
+                public void writableET() { ++terminalWakeups[0]; }
+            });
+            var received = new ByteArrayOutputStream();
+            for (int step = 0; step < 64 && unwrap.pendingPlaintextBytes() != 0; ++step) {
+                assertEquals("suspend READ while waiting for the consumer", 0, unwrap.free());
+                assertEquals(0, terminalWakeups[0]);
+                assertEquals("do not read a failed transport again", 0, unwrap.storeBytesFrom(source));
+                int[] budget = {2};
+                // Proxy consumes this shared buffer directly, rather than
+                // through the unwrap facade. Its writable edges must resume
+                // staging and eventually make the terminal result observable.
+                sharedPlainBuffer.writeTo(src -> {
+                    int n = Math.min(src.remaining(), budget[0]);
+                    for (int i = 0; i < n; ++i) received.write(src.get());
+                    budget[0] -= n;
+                    return n;
+                });
+            }
+            byte[] expected = new byte[64];
+            for (int i = 0; i < expected.length; ++i) expected[i] = (byte) i;
+            assertArrayEquals(expected, received.toByteArray());
+            assertEquals(0, unwrap.pendingPlaintextBytes());
+            assertTrue(unwrap.free() > 0);
+            assertEquals(1, terminalWakeups[0]);
+            try {
+                int result = unwrap.storeBytesFrom(source);
+                if (fails) fail("transport reset must be reported after the decoded data drains");
+                assertEquals(-1, result);
+            } catch (IOException e) {
+                assertTrue(fails);
+                assertSame(reset, e);
+            }
+        } finally {
+            unwrap.clean();
+        }
+    }
+
+    @Test
+    public void resetAfterWrappedReadDecodesTheCommittedFirstPart() throws Exception {
+        var plain = RingBuffer.allocate(8);
+        var unwrap = new AbstractUnwrapByteBufferRingBuffer(plain) {
+            @Override
+            protected void handleEncryptedBuffer(ByteBufferEx input, boolean[] underflow,
+                                                  boolean[] errored, IOException[] exception) {
+                if (input.limit() - input.position() < 4) {
+                    // A decoder may suspend without requesting defragmentation.
+                    errored[0] = true;
+                    return;
+                }
+                byte[] block = new byte[4];
+                input.get(block, 0, block.length);
+                recordIntermediateBuffer(ByteBuffer.wrap(block));
+            }
+        };
+        var reset = new IOException("Connection reset by peer");
+        int[] phase = {0};
+        ReadableByteStream source = dst -> {
+            switch (phase[0]++) {
+                case 0:
+                    dst.put(new byte[]{0, 1, 2, 3, 4, 5});
+                    return 6;
+                case 1:
+                    return 0;
+                case 2:
+                    assertEquals(2, dst.remaining());
+                    dst.put(new byte[]{6, 7});
+                    return 2;
+                default:
+                    throw reset;
+            }
+        };
+        try {
+            assertEquals(6, unwrap.storeBytesFrom(source));
+            assertEquals(4, unwrap.pendingPlaintextBytes());
+            assertEquals(2, unwrap.pendingEncryptedBytes());
+            assertEquals(2, unwrap.storeBytesFrom(source));
+            assertEquals(8, unwrap.pendingPlaintextBytes());
+            var received = new ByteArrayOutputStream();
+            plain.writeTo(src -> {
+                int n = src.remaining();
+                while (src.hasRemaining()) received.write(src.get());
+                return n;
+            });
+            assertArrayEquals(new byte[]{0, 1, 2, 3, 4, 5, 6, 7}, received.toByteArray());
+            try {
+                unwrap.storeBytesFrom(source);
+                fail("saved reset must be reported");
+            } catch (IOException e) {
+                assertSame(reset, e);
+            }
+        } finally {
+            unwrap.clean();
+        }
+    }
+
+    @Test
     public void rotationsPreserveCapturedMutableRanges() {
         for (boolean prepend : new boolean[]{false, true}) {
             for (int leaves = 2; leaves <= 32; ++leaves) {

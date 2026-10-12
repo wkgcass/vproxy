@@ -34,6 +34,18 @@ public class SSLUnwrapRingBuffer extends AbstractUnwrapByteBufferRingBuffer impl
     private final MirrorDataFactory plainMirrorDataFactory;
     private final MirrorDataFactory encryptedMirrorDataFactory;
 
+    /** Diagnostic only: expected bytes of the first buffered TLS record,
+     * including its header. Does not authenticate or expose record contents.
+     * 0 means empty, -1 incomplete header, -2 an unrecognized header. */
+    public int pendingTlsRecordLength() {
+        if (encryptedBufferForInput.used() == 0) return 0;
+        byte[] bytes = encryptedBufferForInput.getBytes();
+        if (bytes.length < 5) return -1;
+        int type = bytes[0] & 0xff;
+        if (type < 20 || type > 24 || bytes[1] != 3) return -2;
+        return 5 + ((bytes[3] & 0xff) << 8) + (bytes[4] & 0xff);
+    }
+
     // for client
     SSLUnwrapRingBuffer(ByteBufferRingBuffer plainBufferForApp,
                         SSLEngine engine,
@@ -246,12 +258,7 @@ public class SSLUnwrapRingBuffer extends AbstractUnwrapByteBufferRingBuffer impl
         }
 
         assert Logger.lowLevelDebug("unwrap: " + result + ", self = " + this);
-        if (result.getStatus() == SSLEngineResult.Status.CLOSED) {
-            assert Logger.lowLevelDebug("the unwrapping returned CLOSED");
-            errored[0] = true;
-            ex[0] = new IOException(Utils.SSL_ENGINE_CLOSED_MSG);
-            return;
-        } else if (result.getStatus() == SSLEngineResult.Status.BUFFER_OVERFLOW) {
+        if (result.getStatus() == SSLEngineResult.Status.BUFFER_OVERFLOW) {
             // reset the position in case it's modified
             encryptedBuffer.limit(limitBeforeHandling);
             encryptedBuffer.position(positionBeforeHandling);
@@ -290,6 +297,10 @@ public class SSLUnwrapRingBuffer extends AbstractUnwrapByteBufferRingBuffer impl
         if (plainBuffer.position() != 0) {
             recordIntermediateBuffer(plainBuffer.flip());
             discardTemporaryBuffer();
+        }
+        if (result.getStatus() == SSLEngineResult.Status.CLOSED) {
+            closeDecoder(new IOException(Utils.SSL_ENGINE_CLOSED_MSG));
+            return;
         }
         if (result.getHandshakeStatus() == SSLEngineResult.HandshakeStatus.NOT_HANDSHAKING) {
             assert result.getStatus() == SSLEngineResult.Status.OK;

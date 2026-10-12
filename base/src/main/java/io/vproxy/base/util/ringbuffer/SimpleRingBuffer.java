@@ -258,6 +258,7 @@ public class SimpleRingBuffer implements RingBuffer, ByteBufferRingBuffer {
         operatingBuffer = true;
 
         boolean triggerWritable = false;
+        boolean wasReadable = used() != 0;
 
         assert Logger.lowLevelNetDebug("before operate write out, sPos=" + sPos);
 
@@ -334,13 +335,19 @@ public class SimpleRingBuffer implements RingBuffer, ByteBufferRingBuffer {
             assert Logger.lowLevelNetDebug("after operate write out, sPos=" + sPos);
 
             operatingBuffer = false;
-            if (triggerWritable) {
-                assert Logger.lowLevelNetDebug("trigger writable for " + handler.size() + " times");
-                for (RingBufferETHandler aHandler : handler) {
-                    aHandler.writableET();
+            try {
+                Throwable failure = null;
+                if (wasReadable && used() == 0) {
+                    failure = AbstractRingBuffer.notifyHandlers(handler, RingBufferETHandler::drainedET, null);
                 }
+                if (triggerWritable) {
+                    assert Logger.lowLevelNetDebug("trigger writable for " + handler.size() + " times");
+                    failure = AbstractRingBuffer.notifyHandlers(handler, RingBufferETHandler::writableET, failure);
+                }
+                AbstractRingBuffer.throwIfFailed(failure);
+            } finally {
+                resetFirst(firstOperator);
             }
-            resetFirst(firstOperator);
         }
     }
 
@@ -419,13 +426,16 @@ public class SimpleRingBuffer implements RingBuffer, ByteBufferRingBuffer {
             assert Logger.lowLevelNetDebug("after operate store in, ePos=" + ePos);
 
             operatingBuffer = false;
-            if (triggerReadable) {
-                assert Logger.lowLevelNetDebug("trigger readable for " + handler.size() + " times");
-                for (RingBufferETHandler aHandler : handler) {
-                    aHandler.readableET();
+            try {
+                if (triggerReadable) {
+                    assert Logger.lowLevelNetDebug("trigger readable for " + handler.size() + " times");
+                    for (RingBufferETHandler aHandler : handler) {
+                        aHandler.readableET();
+                    }
                 }
+            } finally {
+                resetFirst(firstOperator);
             }
-            resetFirst(firstOperator);
         }
     }
 

@@ -32,6 +32,7 @@ public class ProxyOutputByteBufferRingBuffer extends ProxyOutputRingBuffer imple
                 proxyHandle.proxyDone();
                 proxyHandle = null;
             }
+            if (wrote > 0 && used() == 0) triggerDrained();
             return wrote;
         } else {
             int wrote = defaultBuffer.operateOnByteBufferWriteOut(maxBytesToWrite, op);

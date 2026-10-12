@@ -22,6 +22,10 @@ public class ProxyOutputRingBuffer extends AbstractRingBuffer {
                 triggerWritable();
             }
         }
+        @Override
+        public void drainedET() {
+            if (used() == 0) triggerDrained();
+        }
     }
 
     private class ProxyETHandler implements RingBufferETHandler {
@@ -128,6 +132,7 @@ public class ProxyOutputRingBuffer extends AbstractRingBuffer {
                 proxyHandle.proxyDone();
                 proxyHandle = null;
             }
+            if (wrote > 0 && used() == 0) triggerDrained();
             return wrote;
         } else {
             int wrote = defaultBuffer.writeTo(channel, maxBytesToWrite);
