@@ -78,7 +78,7 @@ data class AgentConfig(
 
 data class TlsSniErasureConfig(
   // cert-key.auto-sign
-  var certKeyAutoSign: List<String> = listOf(),
+  var certKeyAutoSign: List<String>? = null,
   // cert-key.list
   var certKeyList: List<List<String>> = listOf(),
   // domains
@@ -86,7 +86,7 @@ data class TlsSniErasureConfig(
 ) {
   companion object {
     val rule: Rule<TlsSniErasureConfig> = ObjectRule { TlsSniErasureConfig() }
-      .put("cert-key.auto-sign", ArrayRule<ArrayList<String>, String>({ ArrayList() }, { add(it) }, StringRule)) { certKeyAutoSign = it }
+      .put("cert-key.auto-sign", NullableRule(ArrayRule<ArrayList<String>, String>({ ArrayList() }, { add(it) }, StringRule))) { certKeyAutoSign = it }
       .put("cert-key.list", ArrayRule<ArrayList<ArrayList<String>>, ArrayList<String>>({ ArrayList() }, { add(it) },
         ArrayRule({ ArrayList() }, { add(it) }, StringRule)
       )

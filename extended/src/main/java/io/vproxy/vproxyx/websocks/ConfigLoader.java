@@ -17,6 +17,8 @@ import io.vproxy.lib.http1.CoroutineHttp1ClientConnection;
 import io.vproxy.vfd.IP;
 import io.vproxy.vfd.IPPort;
 import io.vproxy.vfd.MacAddress;
+import io.vproxy.vproxyx.websocks.ssl.AutoSignDirectory;
+import io.vproxy.vproxyx.websocks.ssl.BuiltinAutoSignCA;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -50,6 +52,7 @@ public class ConfigLoader {
     private String autoSignCert;
     private String autoSignKey;
     private File autoSignWorkingDirectory;
+    private String autoSignCertificateChain;
     private final List<List<String>> httpsSniErasureCertKeyFiles = new ArrayList<>();
     private boolean directRelay = false;
     private Network directRelayIpRange = null;
@@ -233,6 +236,10 @@ public class ConfigLoader {
 
     public File getAutoSignWorkingDirectory() {
         return autoSignWorkingDirectory;
+    }
+
+    public String getAutoSignCertificateChain() {
+        return autoSignCertificateChain;
     }
 
     public List<List<String>> getHttpsSniErasureCertKeyFiles() {
@@ -514,28 +521,6 @@ public class ConfigLoader {
                 if (unetAckMultiplier < 1) {
                     throw new Exception("invalid agent.multiplier.ack: " + unetAckMultiplier + ", must be >= 1");
                 }
-                if (config.getAgent().getTlsSniErasure() != null) {
-                    var args = config.getAgent().getTlsSniErasure().getCertKeyAutoSign();
-                    if (args.size() != 2 && args.size() != 3) {
-                        throw new Exception("agent.tls-sni-erasure.cert-key.auto-sign should take exactly two arguments");
-                    }
-                    autoSignCert = Utils.filename(args.get(0));
-                    autoSignKey = Utils.filename(args.get(1));
-                    if (!new File(autoSignCert).isFile())
-                        throw new Exception("agent.tls-sni-erasure.cert-key.auto-sign cert is not a file");
-                    if (!new File(autoSignKey).isFile())
-                        throw new Exception("agent.tls-sni-erasure.cert-key.auto-sign key is not a file");
-                    if (args.size() == 3) {
-                        autoSignWorkingDirectory = new File(Utils.filename(args.get(2)));
-                        if (!autoSignWorkingDirectory.isDirectory()) {
-                            throw new Exception("agent.tls-sni-erasure.cert-key.auto-sign tempDir is not a directory");
-                        }
-                    } else {
-                        // allocate the temporary directory for auto signing
-                        autoSignWorkingDirectory = Files.createTempDirectory("vpws-agent-auto-sign").toFile();
-                        autoSignWorkingDirectory.deleteOnExit();
-                    }
-                } // indent for git diff
             } // indent for git diff
         } // indent for git diff
         for (var group : config.getProxy().getGroups()) {
@@ -622,6 +607,47 @@ public class ConfigLoader {
                 httpsSniErasureCertKeyFiles.add(ls);
             }
         }
+        if (config.getAgent().getTlsSniErasure() != null) {
+            var args = config.getAgent().getTlsSniErasure().getCertKeyAutoSign();
+            if (args != null) configureAutoSign(args);
+        }
+    }
+
+    private void configureAutoSign(List<String> args) throws Exception {
+        if (!args.isEmpty() && args.size() != 2 && args.size() != 3) {
+            throw new Exception("agent.tls-sni-erasure.cert-key.auto-sign should take zero, two, or three arguments");
+        }
+        if (!args.isEmpty()) {
+            autoSignCert = Utils.filename(args.get(0));
+            autoSignKey = Utils.filename(args.get(1));
+            if (!new File(autoSignCert).isFile())
+                throw new Exception("agent.tls-sni-erasure.cert-key.auto-sign cert is not a file");
+            if (!new File(autoSignKey).isFile())
+                throw new Exception("agent.tls-sni-erasure.cert-key.auto-sign key is not a file");
+        }
+        if (args.size() == 3) {
+            autoSignWorkingDirectory = new File(Utils.filename(args.get(2)));
+            if (!autoSignWorkingDirectory.isDirectory()) {
+                throw new Exception("agent.tls-sni-erasure.cert-key.auto-sign tempDir is not a directory");
+            }
+            return;
+        }
+        Path directory = Files.createTempDirectory("vpws-agent-auto-sign");
+        boolean initialized = false;
+        try {
+            if (args.isEmpty()) {
+                File[] caFiles = BuiltinAutoSignCA.install(directory.toFile());
+                autoSignCert = caFiles[0].getAbsolutePath();
+                autoSignKey = caFiles[1].getAbsolutePath();
+                autoSignCertificateChain = caFiles[2].getAbsolutePath();
+            }
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> AutoSignDirectory.clean(directory),
+                "auto-sign-directory-cleanup"));
+            autoSignWorkingDirectory = directory.toFile();
+            initialized = true;
+        } finally {
+            if (!initialized) AutoSignDirectory.clean(directory);
+        }
     }
 
     public List<String> validate() {
@@ -631,7 +657,7 @@ public class ConfigLoader {
         if (user == null || pass == null)
             failReasons.add("proxy.server.auth not present");
         // check for https relay
-        if (autoSignCert == null) {
+        if (autoSignCert == null && httpsSniErasureCertKeyFiles.isEmpty()) {
             if (directRelayIpRange == null) {
                 if (!httpsSniErasureDomains.isEmpty()) {
                     failReasons.add("agent.tls-sni-erasure.cert-key.list is empty and auto-sign is disabled, but agent.tls-sni-erasure.domains is not empty");

@@ -304,7 +304,8 @@ public class WebSocksUtils {
             ctx = new VSSLContext(new AutoSignSSLContextHolder(
                 config.getAutoSignCert(),
                 config.getAutoSignKey(),
-                config.getAutoSignWorkingDirectory()
+                config.getAutoSignWorkingDirectory(),
+                config.getAutoSignCertificateChain()
             ));
         }
         for (CertKey ck : cks) {

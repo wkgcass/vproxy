@@ -163,6 +163,10 @@ public class ConfigProcessor {
         return configLoader.getAutoSignWorkingDirectory();
     }
 
+    public String getAutoSignCertificateChain() {
+        return configLoader.getAutoSignCertificateChain();
+    }
+
     public List<CertKey> getHttpsSniErasureRelayCertKeys() {
         return httpsSniErasureCertKeys;
     }

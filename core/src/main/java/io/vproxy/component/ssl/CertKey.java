@@ -9,16 +9,18 @@ import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyFactory;
+import java.security.InvalidKeyException;
 import java.security.KeyStore;
 import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.Signature;
+import java.security.SignatureException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
-import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Arrays;
-import java.util.Base64;
 
 public class CertKey {
     public final String alias;
@@ -46,19 +48,9 @@ public class CertKey {
     }
 
     public X509Certificate[] setInto(KeyStore keystore) throws Exception {
-        String[] keysplit = this.key
-            .replace("-----BEGIN PRIVATE KEY-----", "")
-            .replace("-----END PRIVATE KEY-----", "").split("\n");
-        StringBuilder keyBuilder = new StringBuilder();
-        for (String k : keysplit) {
-            keyBuilder.append(k.trim());
+        if (certs.length == 0) {
+            throw new IllegalArgumentException("at least one certificate is required");
         }
-        String keyStr = keyBuilder.toString();
-        byte[] keyBytes = Base64.getDecoder().decode(keyStr);
-
-        PKCS8EncodedKeySpec pkcs8EncodedKeySpec = new PKCS8EncodedKeySpec(keyBytes);
-        PrivateKey key = KeyFactory.getInstance("RSA").generatePrivate(pkcs8EncodedKeySpec);
-
         X509Certificate[] x509certs = new X509Certificate[certs.length];
         for (int i = 0; i < certs.length; i++) {
             String strCert = certs[i];
@@ -70,9 +62,35 @@ public class CertKey {
 
             keystore.setCertificateEntry("cert" + i + ":" + alias, cert);
         }
+        // Use the leaf public key algorithm, not the CA's signature algorithm:
+        // an EC CA can sign a certificate containing an RSA public key (and vice versa).
+        PrivateKey key = verifiedPrivateKey(x509certs[0].getPublicKey());
         keystore.setKeyEntry("key:" + alias, key, "changeit".toCharArray(), x509certs);
 
         return x509certs;
+    }
+
+    private PrivateKey verifiedPrivateKey(PublicKey leafKey) throws Exception {
+        String algorithm = switch (leafKey.getAlgorithm()) {
+            case "RSA" -> "SHA256withRSA";
+            case "EC" -> "SHA256withECDSA";
+            default -> throw new InvalidKeyException("unsupported leaf public key algorithm: " + leafKey.getAlgorithm());
+        };
+        PrivateKey key = PemPrivateKey.parse(this.key, leafKey);
+        var signature = Signature.getInstance(algorithm);
+        byte[] challenge = "vproxy cert-key check".getBytes(StandardCharsets.US_ASCII);
+        signature.initSign(key);
+        signature.update(challenge);
+        byte[] proof = signature.sign();
+        signature.initVerify(leafKey);
+        signature.update(challenge);
+        String mismatch = "private key does not match leaf certificate: " + alias;
+        try {
+            if (!signature.verify(proof)) throw new InvalidKeyException(mismatch);
+        } catch (SignatureException e) {
+            throw new InvalidKeyException(mismatch, e);
+        }
+        return key;
     }
 
     public void setInto(VSSLContext vsslContext) throws Exception {

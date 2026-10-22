@@ -11,6 +11,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -59,12 +61,18 @@ public class AutoSignSSLContextHolder extends SSLContextHolder {
 
     private final String caCert;
     private final String caKey;
+    private final String certificateChain;
     private final File workingDirectory;
 
     public AutoSignSSLContextHolder(String caCert, String caKey, File workingDirectory) {
+        this(caCert, caKey, workingDirectory, null);
+    }
+
+    public AutoSignSSLContextHolder(String caCert, String caKey, File workingDirectory, String certificateChain) {
         this.caCert = caCert;
         this.caKey = caKey;
         this.workingDirectory = workingDirectory;
+        this.certificateChain = certificateChain;
     }
 
     @Override
@@ -90,6 +98,15 @@ public class AutoSignSSLContextHolder extends SSLContextHolder {
         }
         for (String[] tmpl : commandTemplates) {
             if (!runCommand(tmpl, sni)) {
+                return null;
+            }
+        }
+        if (certificateChain != null) {
+            try {
+                Files.writeString(Path.of(workingDirectory.getAbsolutePath(), sni + ".crt"),
+                    Files.readString(Path.of(certificateChain)), StandardOpenOption.APPEND);
+            } catch (IOException e) {
+                Logger.error(LogType.FILE_ERROR, "appending auto-sign certificate chain failed", e);
                 return null;
             }
         }

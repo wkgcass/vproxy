@@ -109,28 +109,33 @@ public class CoreUtils {
         }
         boolean begin = false;
         StringBuilder key = null;
+        String endMarker = null;
         for (String line : lines) {
             if (begin) {
-                if (line.equals("-----END PRIVATE KEY-----")) {
+                if (line.equals(endMarker)) {
                     begin = false;
                     key.append("\n").append(line);
                 } else {
                     key.append("\n").append(line);
                 }
             } else {
-                if (line.equals("-----BEGIN PRIVATE KEY-----")) {
+                if (line.equals("-----BEGIN PRIVATE KEY-----")
+                    || line.equals("-----BEGIN RSA PRIVATE KEY-----")
+                    || line.equals("-----BEGIN EC PRIVATE KEY-----")) {
                     if (key != null) {
                         throw new Exception("the file contains multiple keys: " + path);
                     }
                     begin = true;
+                    endMarker = line.replace("BEGIN", "END");
                     key = new StringBuilder();
                     key.append(line);
                 }
             }
         }
         if (key == null) {
-            throw new Exception("the file does not contain any private key. note that only -----BEGIN PRIVATE KEY----- encapsulation is supported: " + path);
+            throw new Exception("the file does not contain a supported unencrypted private key (PRIVATE KEY, RSA PRIVATE KEY, EC PRIVATE KEY): " + path);
         }
+        if (begin) throw new Exception("unterminated PEM private key: " + path);
         return key.toString();
     }
 

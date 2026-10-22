@@ -16,6 +16,7 @@ import org.junit.runners.Suite;
     TestSocks5.class,
     TestConnectClient.class,
     TestSSL.class,
+    TestCertKey.class,
     TestProtocols.class,
     TestHttp1Processor.class,
     TestHttp2Decoder.class,

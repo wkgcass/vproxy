@@ -8,6 +8,7 @@ import vjson.parser.ParserUtils.buildFrom
 import io.vproxy.vproxyx.websocks.*
 import io.vproxy.vproxyx.websocks.VPWSAgentConfig.Companion.rule
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -406,6 +407,64 @@ class TestVPWSAgentConfig {
     val loader = ConfigLoader()
     loader.load(tmpFile.absolutePath)
     return loader
+  }
+
+  @Test
+  fun autoSignDefaultsToDisabled() {
+    assertNull(TlsSniErasureConfig().certKeyAutoSign)
+    for (setting in listOf("", "cert-key.auto-sign = null")) {
+      val loader = loadConfig("""
+        {
+          agent { tls-sni-erasure { $setting } }
+          proxy { auth = user:pass }
+        }
+      """.trimIndent())
+      assertNull(loader.autoSignCert)
+      assertNull(loader.autoSignKey)
+      assertNull(loader.autoSignWorkingDirectory)
+      assertNull(loader.autoSignCertificateChain)
+    }
+  }
+
+  @Test
+  fun certificateListWithoutAutoSign() {
+    for (setting in listOf("", "cert-key.auto-sign = null")) {
+      val loader = loadConfig("""
+        {
+          agent {
+            tls-sni-erasure {
+              $setting
+              cert-key.list = [ [ 'site.crt', 'site.key' ] ]
+              domains = [ 'example.com' ]
+            }
+            direct-relay { enabled = true }
+          }
+          proxy {
+            auth = user:pass
+            groups = [ { servers = ['websocks://127.0.0.1:19999'] } ]
+          }
+        }
+      """.trimIndent())
+      assertNull(loader.autoSignCert)
+      assertNull(loader.autoSignWorkingDirectory)
+      assertEquals(listOf(listOf("site.crt", "site.key")), loader.httpsSniErasureCertKeyFiles)
+      assertEquals(emptyList<String>(), loader.validate())
+    }
+  }
+
+  @Test
+  fun domainsStillRequireCertificatesWhenAutoSignDisabled() {
+    val loader = loadConfig("""
+      {
+        agent { tls-sni-erasure { domains = [ 'example.com' ] } }
+        proxy {
+          auth = user:pass
+          groups = [ { servers = ['websocks://127.0.0.1:19999'] } ]
+        }
+      }
+    """.trimIndent())
+    assertNull(loader.autoSignCert)
+    assertTrue(loader.validate().any { it.contains("neither agent.tls-sni-erasure.cert-key.auto-sign") })
   }
 
   private fun tunConfig(directRelayEnabled: String, tunBlock: String): String {
