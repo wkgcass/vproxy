@@ -96,14 +96,6 @@ public class ProtocolHandlerContext<T> {
         loop.getSelectorEventLoop().runOnLoop(this::doWrite); // run write in loop thread
     }
 
-    public void readable() {
-        loop.getSelectorEventLoop().runOnLoop(() -> {
-            if (inBuffer.used() == 0)
-                return; // do nothing if cannot read
-            handler.readable(this);
-        });
-    }
-
     @Override
     public String toString() {
         return "ProtocolHandlerContext{" +
