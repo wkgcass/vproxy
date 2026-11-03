@@ -12,6 +12,7 @@ import io.vproxy.vfd.IPPort;
 
 import java.nio.ByteBuffer;
 import java.util.*;
+import java.util.concurrent.ThreadLocalRandom;
 
 public class TcpEntry implements WithUserData {
     public static final int WMEM_MAX = OS.isIOS() ? 64 * 1024 : 1048576; // 1MB for high-latency BDP, 64K on iOS
@@ -64,7 +65,7 @@ public class TcpEntry implements WithUserData {
         this.remote = remote;
         this.local = local;
         this.state = TcpState.CLOSED;
-        this.sendingQueue = new SendingQueue(new Random().nextInt(TCP_SEQ_RAND) + TCP_SEQ_INIT_MIN);
+        this.sendingQueue = new SendingQueue(ThreadLocalRandom.current().nextInt(TCP_SEQ_RAND) + TCP_SEQ_INIT_MIN);
         this.receivingQueue = new ReceivingQueue(seq == 0 ? 0 : seq + 1 /* the sequence is syn_packet.seq + 1 */);
         this.synBacklogTimestamp = Config.currentTimestamp;
     }
@@ -922,7 +923,7 @@ public class TcpEntry implements WithUserData {
             if (oooBuffer.isEmpty()) {
                 return Collections.emptyList();
             }
-            var blocks = new ArrayList<SAckTuple>();
+            var blocks = new ArrayList<SAckTuple>(4);
             for (var entry : oooBuffer.values()) {
                 long begin = Math.max(entry.seqBeginInclusive, expectingSeq);
                 if (begin < entry.seqEndExclusive) {

@@ -565,7 +565,7 @@ public class TcpStack extends Node {
         for (var opt : tcpPkt.getOptions()) {
             if (opt.getKind() == Consts.TCP_OPTION_SACK) {
                 if (blocks == null) {
-                    blocks = new ArrayList<>();
+                    blocks = new ArrayList<>(4);
                 }
                 ByteArray data = opt.getData();
                 if (data == null) continue;
