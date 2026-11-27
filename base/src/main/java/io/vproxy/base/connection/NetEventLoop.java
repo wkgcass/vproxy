@@ -290,8 +290,8 @@ class NetEventLoopUtils {
             // A delayed connect timer must then use the established idle
             // deadline, including when the callback itself runs late.
             int currentTimeout = conn.isConnected() ? conn.timeout : conn.connectTimeout;
-            int delta = (int) (Config.currentTimestamp - conn.lastTimestamp);
-            if (delta > currentTimeout) {
+            long elapsed = Config.currentTimestamp - conn.lastTimestamp;
+            if (elapsed >= currentTimeout) {
                 assert Logger.lowLevelDebug("timeout triggered: " + conn);
                 callExceptionEvent(ctx, new SocketTimeoutException("timeout by timer: " + ctx.connection));
             } else {

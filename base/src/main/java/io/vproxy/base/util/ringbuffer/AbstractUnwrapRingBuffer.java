@@ -290,8 +290,8 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
         if (decoderClosed && !hasPendingPlaintext()) throw transportException;
         // proxy the operation from plain buffer
         int bytes = 0;
-        while (true) {
-            int wrote = plainBufferForApp.writeTo(channel, maxBytesToWrite);
+        while (bytes < maxBytesToWrite) {
+            int wrote = plainBufferForApp.writeTo(channel, maxBytesToWrite - bytes);
             if (plainBufferForApp.used() == 0) {
                 generalUnwrap();
             }

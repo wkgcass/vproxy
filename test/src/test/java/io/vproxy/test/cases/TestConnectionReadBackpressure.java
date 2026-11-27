@@ -172,6 +172,23 @@ public class TestConnectionReadBackpressure {
             conn.close(); loop.close(); Config.currentTimestamp = timestamp;
         }
     }
+    @Test public void stagedPlaintextHonorsTheWriteLimitAfterEof() throws Exception {
+        try (var f = new Fixture(true, false, false)) {
+            f.holdPlaintext = true;
+            f.loop.onePoll();
+            while (f.received.size() < f.input.total) {
+                assertEquals(1, f.decoder.writeTo(src -> {
+                    int length = src.remaining();
+                    while (src.hasRemaining()) f.received.write(src.get());
+                    return length;
+                }, 1));
+            }
+            assertArrayEquals(f.input.payload, f.received.toByteArray());
+            f.loop.onePoll();
+            assertEquals(1, f.remoteClosed);
+        }
+    }
+
     @Test public void terminalReadInterestFollowsSharedPlaintextDrain() throws Exception {
         for (boolean reset : new boolean[]{false, true}) {
             try (var f = new Fixture(true, false, false)) {
@@ -236,7 +253,7 @@ public class TestConnectionReadBackpressure {
             f.loop.addOps(f.input, EventSet.read());
             f.loop.onePoll();
             assertEquals(0, f.input.reads);
-            f.clock.nanos = 60_001_000_000L;
+            f.clock.nanos = 60_000_000_000L;
             f.loop.onePoll();
             assertEquals("no transport progress must not reset timeout", 1, f.exceptions);
             assertTrue(f.lastException instanceof java.net.SocketTimeoutException);

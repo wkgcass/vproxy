@@ -352,13 +352,13 @@ public class TestSSL {
         wire.flip();
         assertEquals(wire.remaining(), clientUnwrap.storeBytesFrom(ByteArrayChannel.fromFull(wire)));
         assertTrue(clientUnwrap.getEngine().isInboundDone());
-        var received = ByteArray.allocate(prefix.length() + last.length());
-        assertEquals(prefix.length(), clientUnwrap.writeTo(received.sub(0, prefix.length())));
+        var received = ByteArrayChannel.fromEmpty(prefix.length() + last.length());
+        assertEquals(prefix.length(), clientUnwrap.writeTo(received, prefix.length()));
         assertEquals(0, clientUnwrap.storeBytesFrom(buf -> {
             throw new AssertionError("transport read after close_notify");
         }));
-        assertEquals(last.length(), clientUnwrap.writeTo(received.sub(prefix.length(), last.length())));
-        assertArrayEquals((prefix + last).getBytes(StandardCharsets.US_ASCII), received.toJavaArray());
+        assertEquals(last.length(), clientUnwrap.writeTo(received, last.length()));
+        assertArrayEquals((prefix + last).getBytes(StandardCharsets.US_ASCII), received.getBytes());
         try {
             clientUnwrap.storeBytesFrom(buf -> 0);
             fail("expected TLS closure after draining the plaintext");
