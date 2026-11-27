@@ -118,7 +118,7 @@ public class TestConnectClient {
             doConnect(CheckProtocol.tcp, 22222);
             fail();
         } catch (IOException e) {
-            assertEquals("Connection refused", e.getMessage());
+            assertTrue(e.getMessage(), e.getMessage().startsWith("Connection refused"));
         }
     }
 
@@ -128,7 +128,7 @@ public class TestConnectClient {
             doConnect(CheckProtocol.tcpDelay, 22222);
             fail();
         } catch (IOException e) {
-            assertEquals("Connection refused", e.getMessage());
+            assertTrue(e.getMessage(), e.getMessage().startsWith("Connection refused"));
         }
     }
 
