@@ -184,12 +184,13 @@ public class TestResolver {
         assertEquals("www.bing.com", ip.hostname);
         assertTrue(ip instanceof IPv4);
 
-        var ips = IP.blockResolve("ipv6.taobao.com", DNSType.ANY);
-        if (ips.isEmpty()) {
-            ips = IP.blockResolve("ipv6.taobao.com", DNSType.AAAA);
+        var host = "ipv6.taobao.com";
+        var ips = IP.blockResolve(host, DNSType.ANY);
+        if (ips.stream().noneMatch(IPv6.class::isInstance)) {
+            ips = IP.blockResolve(host, DNSType.AAAA);
         }
-        assertFalse(ips.isEmpty());
-        assertEquals("ipv6.taobao.com", ips.getFirst().hostname);
-        assertTrue(ips.getFirst() instanceof IPv6);
+        var ipv6 = ips.stream().filter(IPv6.class::isInstance).findFirst().orElse(null);
+        assertNotNull("expected an IPv6 address for " + host + ", got " + ips, ipv6);
+        assertEquals(host, ipv6.hostname);
     }
 }
