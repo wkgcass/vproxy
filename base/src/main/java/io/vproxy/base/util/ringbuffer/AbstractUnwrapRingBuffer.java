@@ -158,19 +158,6 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
         return intermediateBuffers.size();
     }
 
-    /** Authenticated/decoded bytes still awaiting consumption, including staging. */
-    public int pendingPlaintextBytes() {
-        int bytes = plainBufferForApp.used();
-        for (ByteBufferRingBuffer buf : intermediateBuffers) {
-            bytes += buf.used();
-        }
-        return bytes;
-    }
-
-    public int pendingEncryptedBytes() {
-        return encryptedBufferForInput.used();
-    }
-
     protected ByteBuffer getTemporaryBuffer(int cap) {
         if (temporaryBuffer != null && temporaryBuffer.capacity() >= cap) {
             temporaryBuffer.limit(temporaryBuffer.capacity()).position(0);

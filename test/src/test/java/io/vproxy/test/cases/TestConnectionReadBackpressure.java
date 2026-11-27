@@ -195,7 +195,7 @@ public class TestConnectionReadBackpressure {
                 f.holdPlaintext = true;
                 if (reset) f.input.errorAt = f.input.total;
                 f.loop.onePoll();
-                while (f.decoder.pendingPlaintextBytes() > 1) {
+                for (int remaining = f.input.total; remaining > 1; --remaining) {
                     assertFalse(f.loop.getOps(f.input).have(Event.READABLE));
                     assertEquals(1, f.plain.discardBytes(1));
                 }

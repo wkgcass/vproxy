@@ -153,14 +153,13 @@ public class TestPerformanceRegressions {
         };
         try {
             assertEquals(64, unwrap.storeBytesFrom(source));
-            assertEquals(64, unwrap.pendingPlaintextBytes());
             int[] terminalWakeups = {0};
             unwrap.addHandler(new io.vproxy.base.util.RingBufferETHandler() {
                 public void readableET() {}
                 public void writableET() { ++terminalWakeups[0]; }
             });
             var received = new ByteArrayOutputStream();
-            for (int step = 0; step < 64 && unwrap.pendingPlaintextBytes() != 0; ++step) {
+            for (int offset = 0; offset < 64; offset += 2) {
                 assertEquals("suspend READ while waiting for the consumer", 0, unwrap.free());
                 assertEquals(0, terminalWakeups[0]);
                 assertEquals("do not read a failed transport again", 0, unwrap.storeBytesFrom(source));
@@ -168,17 +167,17 @@ public class TestPerformanceRegressions {
                 // Proxy consumes this shared buffer directly, rather than
                 // through the unwrap facade. Its writable edges must resume
                 // staging and eventually make the terminal result observable.
-                sharedPlainBuffer.writeTo(src -> {
+                assertEquals(2, sharedPlainBuffer.writeTo(src -> {
                     int n = Math.min(src.remaining(), budget[0]);
                     for (int i = 0; i < n; ++i) received.write(src.get());
                     budget[0] -= n;
                     return n;
-                });
+                }));
             }
             byte[] expected = new byte[64];
             for (int i = 0; i < expected.length; ++i) expected[i] = (byte) i;
             assertArrayEquals(expected, received.toByteArray());
-            assertEquals(0, unwrap.pendingPlaintextBytes());
+            assertEquals(0, unwrap.used());
             assertTrue(unwrap.free() > 0);
             assertEquals(1, terminalWakeups[0]);
             try {
@@ -230,10 +229,10 @@ public class TestPerformanceRegressions {
         };
         try {
             assertEquals(6, unwrap.storeBytesFrom(source));
-            assertEquals(4, unwrap.pendingPlaintextBytes());
-            assertEquals(2, unwrap.pendingEncryptedBytes());
+            assertEquals(4, unwrap.used());
+            assertEquals(6, unwrap.free());
             assertEquals(2, unwrap.storeBytesFrom(source));
-            assertEquals(8, unwrap.pendingPlaintextBytes());
+            assertEquals(8, unwrap.used());
             var received = new ByteArrayOutputStream();
             plain.writeTo(src -> {
                 int n = src.remaining();
