@@ -9,6 +9,7 @@ import io.vproxy.base.util.net.Nic;
 import io.vproxy.base.util.thread.VProxyThread;
 import io.vproxy.base.util.unsafe.JDKUnsafe;
 import io.vproxy.vfd.FDProvider;
+import io.vproxy.vfd.IP;
 import io.vproxy.vfd.MacAddress;
 import io.vproxy.vpacket.Ipv4Packet;
 import io.vproxy.vpacket.Ipv6Packet;
@@ -970,6 +971,15 @@ public class Utils {
         } else {
             return String.join("", split);
         }
+    }
+
+    public static boolean isUsableNameServer(IP address) {
+        // Other loopback addresses may point back to vproxy itself.
+        String ip = address.formatToIPString();
+        if (ip.startsWith("127.")) {
+            return ip.equals("127.0.0.53") || ip.equals("127.0.0.11");
+        }
+        return !ip.equals("[::1]") && !ip.startsWith("[::ffff:7f") && !ip.startsWith("[::7f");
     }
 
     public static List<Nic> getNetworkInterfaces() throws IOException {

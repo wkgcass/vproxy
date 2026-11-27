@@ -4,6 +4,7 @@ import io.vproxy.base.Config;
 import io.vproxy.base.dns.DnsServerListGetter;
 import io.vproxy.base.util.LogType;
 import io.vproxy.base.util.Logger;
+import io.vproxy.base.util.Utils;
 import io.vproxy.base.util.callback.Callback;
 import io.vproxy.vfd.IP;
 import io.vproxy.vfd.IPPort;
@@ -95,23 +96,10 @@ public class GetDnsServerListFromConfigFile implements DnsServerListGetter {
                     continue;
                 }
                 if (IP.isIpLiteral(line)) {
-                    IPPort addr = new IPPort(IP.from(line), 53);
-                    // need to remove localhost addresses because it might be vproxy itself
-                    {
-                        String ipName = addr.getAddress().formatToIPString();
-                        if (ipName.startsWith("127.") || // v4 loopback address
-                            ipName.equals("[::1]") || // only one ipv6 loopback address
-                            ipName.startsWith("[::ffff:7f") || // v4-mapped v6
-                            ipName.startsWith("[::7f")) { // v4-compatible v6
-                            // special cases to exclude
-                            if (!ipName.equals("127.0.0.53") // commonly used by ubuntu dns masq
-                                && !ipName.equals("127.0.0.11") // used by docker
-                            ) {
-                                continue;
-                            }
-                        }
+                    var address = IP.from(line);
+                    if (Utils.isUsableNameServer(address)) {
+                        ret.add(new IPPort(address, 53));
                     }
-                    ret.add(addr);
                 } else {
                     if (firstRun) {
                         Logger.warn(LogType.INVALID_EXTERNAL_DATA, f + " contains invalid nameserver config: " + line);

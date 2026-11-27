@@ -103,12 +103,14 @@ subprojects {
     tasks.withType(JavaExec) {
         jvmArgs += '--enable-native-access=ALL-UNNAMED'
         jvmArgs += '--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED'
+        jvmArgs += '--add-exports=java.base/sun.net.dns=ALL-UNNAMED'
 
         javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
     }
     tasks.withType(Test) {
         jvmArgs += '--enable-native-access=ALL-UNNAMED'
         jvmArgs += '--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED'
+        jvmArgs += '--add-exports=java.base/sun.net.dns=ALL-UNNAMED'
         jvmArgs += '--add-opens=java.base/java.lang=ALL-UNNAMED' // dubbo uses reflection on class loaders
 
         testLogging {
@@ -319,6 +321,7 @@ project(':base') {
     }
     compileJava {
         options.compilerArgs += '--add-exports=java.base/jdk.internal.misc=io.vproxy.base'
+        options.compilerArgs += '--add-exports=java.base/sun.net.dns=io.vproxy.base'
     }
     compileKotlin {
         destinationDirectory = compileJava.destinationDir
