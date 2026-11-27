@@ -202,7 +202,17 @@ public class TunIface extends Iface {
     }
 
     protected void sendPacket(ByteBuffer data) throws IOException {
-        operateTun.write(data);
+        int before = data.position();
+        int limit = data.limit();
+        int expected = limit - before;
+        int written = operateTun.write(data);
+        if (written != expected || data.position() - before != expected || data.limit() != limit) {
+            // A TUN write represents one datagram, including its Darwin AF
+            // header. Retrying only a partial tail would create a malformed
+            // second packet. Keep the existing drop policy, but count the
+            // failed attempt instead of silently reporting no transmit error.
+            statistics.incrTxErr();
+        }
     }
 
     private boolean handleArpOrNdpOutput(PacketBuffer pkb) {

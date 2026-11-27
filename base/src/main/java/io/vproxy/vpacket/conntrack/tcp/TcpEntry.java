@@ -237,7 +237,8 @@ public class TcpEntry implements WithUserData {
         }
 
         public void init(int window, int mss, int windowScale, int initialCwnd) {
-            this.window = Math.min(MAX_REMOTE_WINDOW, window * windowScale);
+            // Window scaling starts after the handshake.
+            this.window = Math.min(MAX_REMOTE_WINDOW, window);
             this.mss = mss;
             this.windowScale = windowScale;
             this.cwnd = initialCwnd;
@@ -687,9 +688,8 @@ public class TcpEntry implements WithUserData {
         }
 
         public void incExpectingSeq() {
-            assert readSeq == expectingSeq;
+            // FIN occupies sequence space but adds no readable byte.
             expectingSeq += 1;
-            readSeq += 1;
         }
 
         public void setInitialSeq(long seq) {
@@ -710,17 +710,15 @@ public class TcpEntry implements WithUserData {
                 Logger.error(LogType.IMPROPER_USE, "FIN received but is still storing data");
                 return;
             }
-            if (currentSize + oooSize >= RMEM_MAX) {
-                // memory is full
-                return;
-            }
-
             long segBegin = segment.seqBeginInclusive;
             long segEnd = segment.seqEndExclusive;
-
-            // entirely before expectingSeq - already received
-            if (segEnd <= expectingSeq) {
+            // Out-of-order bytes already occupy positions inside this interval.
+            long rightEdge = expectingSeq + (RMEM_MAX - currentSize);
+            if (segment.data.length() == 0 || segEnd <= expectingSeq || segBegin >= rightEdge || rightEdge == expectingSeq) {
                 return;
+            }
+            if (segEnd > rightEdge) {
+                segment = new Segment(segBegin, segment.data.sub(0, (int) (rightEdge - segBegin)));
             }
 
             // starts at or before expectingSeq - can add to ready queue directly

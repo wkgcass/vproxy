@@ -175,7 +175,7 @@ public class TcpStack extends Node {
                     break;
                 case Consts.TCP_OPTION_WINDOW_SCALE:
                     int s = opt.getData().uint8(0);
-                    windowScale = 1 << s;
+                    windowScale = 1 << Math.min(s, 14);
                     break;
                 case Consts.TCP_OPTION_SACK_PERMITTED:
                     sackPermitted = true;
@@ -193,6 +193,9 @@ public class TcpStack extends Node {
             assert Logger.lowLevelDebug("syn-ack received");
             if (tcpPkt.getAckNum() == pkb.tcp.sendingQueue.getAckSeq()) {
                 assert Logger.lowLevelDebug("seq matches");
+                if (pkb.pkt != null && pkb.ensurePartialPacketParsed()) {
+                    return _returndropSkipErrorDrop();
+                }
                 if (pkb.tcp.retransmissionTimer != null) {
                     pkb.tcp.retransmissionTimer.cancel();
                     pkb.tcp.retransmissionTimer = null;
@@ -280,16 +283,7 @@ public class TcpStack extends Node {
         // check whether seq matches
         var expect = pkb.tcp.receivingQueue.getExpectingSeq();
         var seq = TcpUtils.extendSeq(expect, tcpPkt.getSeqNum());
-        var read = pkb.tcp.receivingQueue.getReadSeq();
-        if (tcpPkt.isFin()) {
-            if (seq != read) {
-                assert Logger.lowLevelDebug("data not fully consumed yet but received FIN");
-                if (pkb.debugger.isDebugOn()) {
-                    pkb.debugger.line(d -> d.append("data not fully consumed yet but received FIN"));
-                }
-                return true;
-            }
-        } else if (seq != expect) {
+        if (!tcpPkt.isFin() && seq != expect) {
             var data = tcpPkt.getData();
             if (seq == expect - 1 && (data == null || data.length() <= 1)) {
                 // a keepalive probe from the peer must be answered, otherwise the peer tears the connection down
@@ -348,9 +342,6 @@ public class TcpStack extends Node {
 
     private HandleResult handleTcpEstablished(PacketBuffer pkb) {
         assert Logger.lowLevelDebug("handleTcpEstablished");
-        if (handleTcpGeneralReturnFalse(pkb)) {
-            return _returndrop(pkb);
-        }
         if (pkb.tcpPkt.isSyn() && pkb.tcpPkt.isAck()) {
             assert Logger.lowLevelDebug("received syn-ack, probably a retransmission");
             var respondTcp = TcpUtils.buildAckResponse(pkb.tcp);
@@ -358,21 +349,27 @@ public class TcpStack extends Node {
             pkb.replacePacket(respondIp);
             return _returnnext(pkb, l4output);
         }
-        var tcpPkt = pkb.tcpPkt;
-        var data = tcpPkt.getData();
-        if (data != null && data.length() > 0) {
-            // PSH is only a hint, data must be accepted regardless of the flag
-            long seq = TcpUtils.extendSeq(pkb.tcp.receivingQueue.getExpectingSeq(), tcpPkt.getSeqNum());
-            pkb.tcp.receivingQueue.store(new Segment(seq, data.copy()));
-            _tcpAck(pkb.network, pkb.tcp);
+        if (handleTcpGeneralReturnFalse(pkb)) {
+            return _returndrop(pkb);
         }
-        if (tcpPkt.isFin()) {
+        if (receiveDataAndFin(pkb)) {
             pkb.tcp.setState(TcpState.CLOSE_WAIT);
-            pkb.tcp.receivingQueue.incExpectingSeq();
-            _tcpAck(pkb.network, pkb.tcp);
-            return _return(HandleResult.STOLEN, pkb);
         }
         return _return(HandleResult.STOLEN, pkb);
+    }
+
+    private boolean receiveDataAndFin(PacketBuffer pkb) {
+        var queue = pkb.tcp.receivingQueue;
+        var packet = pkb.tcpPkt;
+        var data = packet.getData();
+        int length = data == null ? 0 : data.length();
+        long seq = TcpUtils.extendSeq(queue.getExpectingSeq(), packet.getSeqNum());
+        if (length != 0) queue.store(new Segment(seq, data.copy()));
+        // Only acknowledge FIN once all payload preceding it is contiguous.
+        boolean acceptedFin = packet.isFin() && seq + length == queue.getExpectingSeq();
+        if (acceptedFin) queue.incExpectingSeq();
+        if (length != 0 || packet.isFin()) _tcpAck(pkb.network, pkb.tcp);
+        return acceptedFin;
     }
 
     private HandleResult handleTcpFinWait1(PacketBuffer pkb) {
@@ -380,20 +377,15 @@ public class TcpStack extends Node {
         if (handleTcpGeneralReturnFalse(pkb)) {
             return _returndrop(pkb);
         }
-        var tcpPkt = pkb.tcpPkt;
-        if (tcpPkt.isFin()) {
-            // ACK the peer's FIN
-            pkb.tcp.receivingQueue.incExpectingSeq();
+        if (receiveDataAndFin(pkb)) {
             if (pkb.tcp.sendingQueue.ackOfFinReceived()) {
                 // our FIN is already acked, peer also sent FIN → TIME_WAIT
                 assert Logger.lowLevelDebug("simultaneous FIN acked, transform to TIME_WAIT");
-                _tcpAck(pkb.network, pkb.tcp);
                 pkb.tcp.setState(TcpState.TIME_WAIT);
                 scheduleTimeWaitClose(pkb);
             } else {
                 // our FIN not yet acked, peer also sent FIN → CLOSING
                 assert Logger.lowLevelDebug("simultaneous close, transform to CLOSING");
-                _tcpAck(pkb.network, pkb.tcp);
                 pkb.tcp.setState(TcpState.CLOSING);
             }
         } else {
@@ -410,11 +402,8 @@ public class TcpStack extends Node {
         if (handleTcpGeneralReturnFalse(pkb)) {
             return _returndrop(pkb);
         }
-        var tcpPkt = pkb.tcpPkt;
-        if (tcpPkt.isFin()) {
+        if (receiveDataAndFin(pkb)) {
             assert Logger.lowLevelDebug("received FIN, transform to TIME_WAIT");
-            pkb.tcp.receivingQueue.incExpectingSeq();
-            _tcpAck(pkb.network, pkb.tcp);
             pkb.tcp.setState(TcpState.TIME_WAIT);
             scheduleTimeWaitClose(pkb);
             return _return(HandleResult.STOLEN, pkb);
@@ -431,7 +420,8 @@ public class TcpStack extends Node {
         if (tcpPkt.isFin()) {
             assert Logger.lowLevelDebug("received FIN again, maybe it's retransmission");
             long seq = TcpUtils.extendSeq(pkb.tcp.receivingQueue.getExpectingSeq(), tcpPkt.getSeqNum());
-            if (seq == pkb.tcp.receivingQueue.getExpectingSeq() - 1) {
+            var data = tcpPkt.getData();
+            if (seq + (data == null ? 0 : data.length()) == pkb.tcp.receivingQueue.getExpectingSeq() - 1) {
                 _tcpAck(pkb.network, pkb.tcp);
                 return _return(HandleResult.STOLEN, pkb);
             }

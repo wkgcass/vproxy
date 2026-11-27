@@ -21,6 +21,21 @@ import static org.junit.Assert.*;
 public class TestTCP {
     private static final byte[] chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".getBytes();
 
+    @Test
+    public void outOfOrderDataLeavesRoomForMissingPrefix() {
+        var entry = new TcpEntry(null, new IPPort("192.0.2.1", 1234), new IPPort("192.0.2.2", 80), 99);
+        entry.setState(TcpState.ESTABLISHED);
+        var queue = entry.receivingQueue;
+        queue.store(new Segment(101, ByteArray.allocate(0)));
+        assertFalse(queue.hasOutOfOrderData());
+        queue.store(new Segment(101, ByteArray.allocate(TcpEntry.RMEM_MAX)));
+        assertEquals(1, queue.getWindow());
+        queue.store(new Segment(100, ByteArray.from(42)));
+        assertEquals(0, queue.getWindow());
+        assertEquals(100 + TcpEntry.RMEM_MAX, queue.getExpectingSeq());
+        assertEquals(ByteArray.from(42), queue.apiRead(1));
+    }
+
     private ByteArray randomPayload(int httpBodyLen) {
         ByteArray body = ByteArray.allocate(httpBodyLen);
         Random r = new Random();
@@ -314,7 +329,7 @@ public class TestTCP {
     }
 
     @Test
-    public void windowScaleAppliedOnInit() {
+    public void handshakeWindowIsUnscaledUntilAnOrdinaryAck() {
         TcpEntry tcpEntry = new TcpEntry(
             null,
             new IPPort("12.34.56.78", 1234),
@@ -325,6 +340,8 @@ public class TestTCP {
         int scale = 8;
         tcpEntry.sendingQueue.init(window, 1360, scale);
 
+        assertEquals(window, tcpEntry.sendingQueue.getWindow());
+        tcpEntry.sendingQueue.ack(tcpEntry.sendingQueue.getAckSeq(), window);
         assertEquals(window * scale, tcpEntry.sendingQueue.getWindow());
     }
 
