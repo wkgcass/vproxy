@@ -22,6 +22,59 @@ import static org.junit.Assert.*;
 
 public class TestTcpReset {
     @Test
+    public void windowUpdateReleasesExactlyTheAdvertisedPrefix() throws Exception {
+        try (var f = new Fixture(false, false, 99)) {
+            var queue = f.tcp.sendingQueue;
+            queue.init(0, 1000, 1);
+            queue.apiWrite(java.nio.ByteBuffer.allocate(2000));
+            long start = queue.getAckSeq();
+            f.stack.tcpStartRetransmission(f.network, f.tcp);
+            assertTrue(f.stack.output.isEmpty());
+            assertNotNull(f.tcp.retransmissionTimer);
+            var update = f.packet(Consts.TCP_FLAGS_ACK, 100, start, new byte[0]);
+            update.tcpPkt.setWindow(17);
+            f.receiveFrame(f.frameFromPeer(update));
+            assertEquals(1, f.stack.output.size());
+            assertEquals(17, f.stack.output.get(0).tcpPkt.getData().length());
+            assertEquals(start + 17, queue.getFetchSeq());
+            assertEquals(2000, queue.getCurrentSize());
+            queue.ack(start + 17, 2000);
+            assertEquals(1983, queue.getCurrentSize());
+            assertEquals(2, queue.fetch().size());
+            assertEquals(start + 2000, queue.getFetchSeq());
+        }
+    }
+
+    @Test
+    public void advancingAckRepairsSackHolesWithoutPostponingTheTimerOnDuplicates() throws Exception {
+        try (var f = new Fixture(false, false, 99)) {
+            var queue = f.tcp.sendingQueue;
+            queue.init(65535, 1000, 1);
+            f.tcp.setRemoteSackPermitted(true);
+            long start = queue.getAckSeq();
+            queue.apiWrite(java.nio.ByteBuffer.allocate(5000));
+            queue.fetch();
+
+            var incoming = f.packet(Consts.TCP_FLAGS_ACK, 100, start + 1000, new byte[0]);
+            var sack = new TcpPacket.TcpOption(incoming.tcpPkt);
+            sack.setKind(Consts.TCP_OPTION_SACK);
+            sack.setData(ByteArray.allocate(8).int32(0, (int) (start + 3000)).int32(4, (int) (start + 4000)));
+            incoming.tcpPkt.setOptions(List.of(sack));
+            var frame = f.frameFromPeer(incoming);
+            f.receiveFrame(frame);
+            assertEquals(2, f.stack.output.size());
+            assertEquals(start + 1000, f.stack.output.get(0).tcpPkt.getSeqNum());
+            assertEquals(start + 2000, f.stack.output.get(1).tcpPkt.getSeqNum());
+            assertEquals(4000, queue.getBytesInFlight());
+            var timer = f.tcp.retransmissionTimer;
+            assertNotNull(timer);
+
+            f.receiveFrame(frame);
+            assertSame(timer, f.tcp.retransmissionTimer);
+        }
+    }
+
+    @Test
     public void noResetRepliesToResetAndResetWireFieldsMatchInput() throws Exception {
         for (boolean ipv6 : new boolean[]{false, true}) {
             try (var f = new Fixture(ipv6, false, 12345)) {

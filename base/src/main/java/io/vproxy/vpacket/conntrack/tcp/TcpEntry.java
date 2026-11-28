@@ -221,6 +221,8 @@ public class TcpEntry implements WithUserData {
         private int lastLossCwnd; // cwnd (in bytes) at the time of last loss
         private int bytesInFlight = 0;
         private int dupAckCount = 0;
+        private long highestSackedSeq;
+        private long lastAckProgressTime;
 
         // RTT estimation (RFC 6298)
         private long srttUs = -1;   // smoothed RTT in microseconds (-1 = no sample yet)
@@ -325,6 +327,15 @@ public class TcpEntry implements WithUserData {
             if (sendLimit <= 0 && !isRetransmit) {
                 return Collections.emptyList();
             }
+            var head = q.peekFirst();
+            if (bytesInFlight == 0 && sendLimit > 0 && head != null
+                && head.seqBeginInclusive == fetchSeq && head.data.length() > sendLimit) {
+                // A peer may advertise less than one MSS, even indefinitely.
+                // Keep the sent prefix and the still-unsent suffix distinct.
+                q.removeFirst();
+                q.addFirst(new Segment(fetchSeq + sendLimit, head.data.sub(sendLimit, head.data.length() - sendLimit)));
+                q.addFirst(new Segment(fetchSeq, head.data.sub(0, sendLimit)));
+            }
 
             long startSeq = isRetransmit ? ackSeq : fetchSeq;
             List<Segment> ret = REUSEABLE_BUFFER_FOR_fetch;
@@ -337,12 +348,9 @@ public class TcpEntry implements WithUserData {
                 // 已经sack的无需处理
                 if (s.sacked) continue;
 
-                // 新发送的？
-                if (s.seqBeginInclusive > fetchSeq) {
-                    // 超出sendLimit了？
-                    if (s.seqEndExclusive - ackSeq > sendLimit) {
-                        break;
-                    }
+                // sendLimit already excludes bytes in flight. Charge only new data.
+                if (s.seqEndExclusive > fetchSeq && s.seqEndExclusive - fetchSeq > sendLimit) {
+                    break;
                 }
 
                 // 如果比fetchSeq小，则说明它是重传的
@@ -362,11 +370,9 @@ public class TcpEntry implements WithUserData {
                 bytesInFlight += newBytes;
                 long now = Config.currentTimestamp;
                 for (var seg : ret) {
-                    if (seg.retransmitted == 0) {
-                        seg.lastSendTime = now;
-                        if (seg.firstSentTime == 0) {
-                            seg.firstSentTime = now;
-                        }
+                    seg.lastSendTime = now;
+                    if (seg.firstSentTime == 0) {
+                        seg.firstSentTime = now;
                     }
                     if (seg.seqEndExclusive > fetchSeq) {
                         fetchSeq = seg.seqEndExclusive;
@@ -382,7 +388,7 @@ public class TcpEntry implements WithUserData {
          * the peer's receive window and our congestion window.
          */
         public int getAvailableSendWindow() {
-            return Math.max(0, cwnd - bytesInFlight);
+            return Math.max(0, Math.min(cwnd, window) - bytesInFlight);
         }
 
         /**
@@ -422,6 +428,7 @@ public class TcpEntry implements WithUserData {
                 // 完全位于sack内？
                 if (s.seqBeginInclusive >= currSAckBlock.seqBeginInclusive && s.seqEndExclusive <= currSAckBlock.seqEndExclusive) {
                     s.sacked = true;
+                    highestSackedSeq = Math.max(highestSackedSeq, s.seqEndExclusive);
                     continue;
                 }
                 // 部分包含的（开头在sack里）？
@@ -439,12 +446,31 @@ public class TcpEntry implements WithUserData {
             }
         }
 
+        public List<Segment> fetchSackGaps() {
+            var gaps = REUSEABLE_BUFFER_FOR_fetch;
+            gaps.clear();
+            long now = Config.currentTimestamp;
+            long repairInterval = srttUs < 0 ? rto : Math.max(RTO_MIN, (srttUs + 999) / 1000);
+            for (var s : q) {
+                if (s.seqBeginInclusive >= highestSackedSeq) break;
+                // Give a repair a round trip to arrive before acting on another SACK.
+                if (s.sacked || (s.retransmitted != 0 && now - s.lastSendTime < repairInterval)) continue;
+                ++s.retransmitted;
+                s.lastSendTime = now;
+                gaps.add(s);
+            }
+            return gaps;
+        }
+
         public void ack(long seq, int window) {
             if (finAcked) { // nothing to do because the output is completely shutdown
                 return;
             }
 
-            updateWindow(window);
+            if (seq >= ackSeq && seq <= fetchSeq + (state.finSent ? 1 : 0)) {
+                if (this.window == 0 && window > 0) lastAckProgressTime = Config.currentTimestamp;
+                updateWindow(window);
+            }
 
             if (state.finSent && seq >= latestSeq + 1) {
                 ackSeq = latestSeq + 1;
@@ -465,6 +491,7 @@ public class TcpEntry implements WithUserData {
             // compute newly acked bytes for congestion control
             long newlyAcked = seq - ackSeq;
             if (newlyAcked > 0) {
+                lastAckProgressTime = Config.currentTimestamp;
                 bytesInFlight = Math.max(0, bytesInFlight - (int) newlyAcked);
                 // CUBIC update: grow cwnd for each newly acked segment
                 cubicOnAck((int) newlyAcked);
@@ -631,7 +658,7 @@ public class TcpEntry implements WithUserData {
 
 
         public boolean needToSendFin() {
-            return state.finSent && !finAcked;
+            return state.finSent && !finAcked && fetchSeq == latestSeq;
         }
 
         public boolean ackOfFinReceived() {
@@ -651,7 +678,7 @@ public class TcpEntry implements WithUserData {
          * @return 超时的分片，如果没有超时返回 null
          */
         public Segment checkRetransmissionTimeout() {
-            if (q.isEmpty()) return null;
+            if (q.isEmpty() || window == 0) return null;
             long now = Config.currentTimestamp;
             for (var s : q) {
                 if (s.firstSentTime == 0) {
@@ -661,7 +688,7 @@ public class TcpEntry implements WithUserData {
                 if (s.sacked) {
                     continue;
                 }
-                if (s.firstSentTime > 0 && now - s.firstSentTime >= RETRANSMISSION_TIMEOUT_MS) {
+                if (now - Math.max(s.firstSentTime, lastAckProgressTime) >= RETRANSMISSION_TIMEOUT_MS) {
                     return s;
                 }
                 break;

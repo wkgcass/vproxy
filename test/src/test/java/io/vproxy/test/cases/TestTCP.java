@@ -110,7 +110,7 @@ public class TestTCP {
             12345);
         tcpEntry.setState(TcpState.ESTABLISHED);
         int mss = 1360;
-        tcpEntry.sendingQueue.init(mss, mss, 1); // window = mss, but ignored for send limiting
+        tcpEntry.sendingQueue.init(mss * 4, mss, 1);
 
         ByteArray bytes = rawPayload(mss * 4);
         ByteBuffer buffer = ByteBuffer.wrap(bytes.toJavaArray());
@@ -118,7 +118,6 @@ public class TestTCP {
         assertEquals(bytes.length(), n);
 
         var segments = tcpEntry.sendingQueue.fetch();
-        // cwnd starts at MAX_CWND, so all segments can be fetched
         assertEquals(4, segments.size());
         var result = segments.get(0).data;
         for (int i = 1; i < segments.size(); i++) {
@@ -374,12 +373,10 @@ public class TestTCP {
         int smallWindow = 4096;
         tcpEntry.sendingQueue.init(smallWindow, mss, 1);
 
-        // available window = cwnd - bytesInFlight (window 不参与限制)
-        assertEquals(TcpEntry.INIT_CWND, tcpEntry.sendingQueue.getAvailableSendWindow());
+        assertEquals(smallWindow, tcpEntry.sendingQueue.getAvailableSendWindow());
 
-        // 设置较大的 cwnd，不受 window 限制
         tcpEntry.sendingQueue.setCwnd(65535);
-        assertEquals(65535, tcpEntry.sendingQueue.getAvailableSendWindow());
+        assertEquals(smallWindow, tcpEntry.sendingQueue.getAvailableSendWindow());
 
         // 设置较小的 cwnd，cwnd 成为限制因素
         tcpEntry.sendingQueue.setCwnd(2048);
@@ -408,8 +405,97 @@ public class TestTCP {
         for (var s : segments) {
             totalFetched += s.data.length();
         }
-        // window 不参与限制，所有数据都可发送（受 cwnd 限制）
-        assertTrue("fetched data should not exceed cwnd", totalFetched <= TcpEntry.MAX_CWND);
+        assertEquals(smallWindow, totalFetched);
+    }
+
+    @Test
+    public void sackRepairOnlySendsNewHolesAndPreservesFlightSize() {
+        var entry = new TcpEntry(null, new IPPort("192.0.2.1", 1234), new IPPort("192.0.2.2", 80), 99);
+        entry.setState(TcpState.ESTABLISHED);
+        var queue = entry.sendingQueue;
+        int mss = 1000;
+        queue.init(65535, mss, 1, 20 * mss);
+        long start = queue.getAckSeq();
+        queue.apiWrite(ByteBuffer.allocate(6 * mss));
+        queue.fetch();
+
+        // Segment 1 arrived before segment 0. Segments 2 through 5 could still be in transit.
+        var firstBlock = List.of(new SAckTuple(start + mss, start + 2 * mss));
+        queue.markSackRetransmitSegments(firstBlock);
+        var gaps = queue.fetchSackGaps();
+        assertEquals(1, gaps.size());
+        assertEquals(start, gaps.get(0).seqBeginInclusive);
+        int recoveryWindow = queue.getCwnd();
+        queue.markSackRetransmitSegments(firstBlock);
+        assertTrue(queue.fetchSackGaps().isEmpty());
+
+        queue.ack(start + 2 * mss, 65535);
+        int beforeNextGap = queue.getCwnd();
+        assertTrue(beforeNextGap >= recoveryWindow);
+        queue.markSackRetransmitSegments(List.of(new SAckTuple(start + 3 * mss, start + 5 * mss)));
+        gaps = queue.fetchSackGaps();
+        assertEquals(1, gaps.size());
+        assertEquals(start + 2 * mss, gaps.get(0).seqBeginInclusive);
+        assertEquals(beforeNextGap, queue.getCwnd());
+        assertEquals(4 * mss, queue.getBytesInFlight());
+        // Timer recovery still covers both a lost repair and an unreported tail.
+        assertEquals(2, queue.fetch(true).size());
+    }
+
+    @Test
+    public void repeatedSackCanRepairALostRetransmission() {
+        var entry = new TcpEntry(null, new IPPort("192.0.2.1", 1234), new IPPort("192.0.2.2", 80), 99);
+        entry.setState(TcpState.ESTABLISHED);
+        var queue = entry.sendingQueue;
+        queue.init(65535, 1000, 1, 64000);
+        queue.apiWrite(ByteBuffer.allocate(40000));
+        queue.fetch();
+        long start = queue.getAckSeq();
+        queue.markSackRetransmitSegments(List.of(new SAckTuple(start + 1000, start + 2000)));
+        var hole = queue.fetchSackGaps().get(0);
+        assertEquals(64000, queue.getCwnd());
+        assertTrue(queue.fetchSackGaps().isEmpty());
+        hole.lastSendTime -= queue.getRto() + 1;
+        var retry = queue.fetchSackGaps();
+        assertEquals(1, retry.size());
+        assertSame(hole, retry.get(0));
+        assertEquals(2, hole.retransmitted);
+        assertEquals(64000, queue.getCwnd());
+        assertEquals(40000, queue.getBytesInFlight());
+    }
+
+    @Test
+    public void freshSendBudgetExcludesPreviouslySentBytes() {
+        var entry = new TcpEntry(null, new IPPort("192.0.2.1", 1234), new IPPort("192.0.2.2", 80), 99);
+        entry.setState(TcpState.ESTABLISHED);
+        var queue = entry.sendingQueue;
+        queue.init(65535, 1000, 1, 4000);
+        queue.apiWrite(ByteBuffer.allocate(2000));
+        assertEquals(2, queue.fetch().size());
+        queue.apiWrite(ByteBuffer.allocate(4000));
+        assertEquals(2, queue.fetch().size());
+        assertEquals(4000, queue.getBytesInFlight());
+        assertTrue(queue.fetch().isEmpty());
+        queue.ack(queue.getFetchSeq(), 65535);
+        queue.setCwnd(500);
+        assertEquals(1, queue.fetch().size());
+        assertTrue(queue.fetch().isEmpty());
+    }
+
+    @Test
+    public void finWaitsForQueuedDataWhenRemainingWindowIsSmallerThanNextSegment() {
+        var entry = new TcpEntry(null, new IPPort("192.0.2.1", 1234), new IPPort("192.0.2.2", 80), 99);
+        entry.setState(TcpState.ESTABLISHED);
+        var queue = entry.sendingQueue;
+        queue.init(65535, 1000, 1, 1500);
+        queue.apiWrite(ByteBuffer.allocate(2000));
+        assertEquals(1, queue.fetch().size());
+        entry.setState(TcpState.FIN_WAIT_1);
+        assertTrue(queue.fetch().isEmpty());
+        assertFalse(queue.needToSendFin());
+        queue.ack(queue.getFetchSeq(), 65535);
+        assertEquals(1, queue.fetch().size());
+        assertTrue(queue.needToSendFin());
     }
 
     @Test

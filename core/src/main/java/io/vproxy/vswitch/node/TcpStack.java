@@ -302,10 +302,21 @@ public class TcpStack extends Node {
             long ack = TcpUtils.extendSeq(pkb.tcp.sendingQueue.getLatestSeq(), tcpPkt.getAckNum());
             int window = tcpPkt.getWindow();
             long oldAckSeq = pkb.tcp.sendingQueue.getAckSeq();
+            int oldWindow = pkb.tcp.sendingQueue.getWindow();
             if (tcpStackDebugOn) {
                 Logger.alert("TCP ACK received: ack=" + ack + " oldAckSeq=" + oldAckSeq + " bytesInFlight=" + pkb.tcp.sendingQueue.getBytesInFlight() + " cwnd=" + pkb.tcp.sendingQueue.getCwnd() + " window=" + pkb.tcp.sendingQueue.getWindow());
             }
             pkb.tcp.sendingQueue.ack(ack, window);
+            List<SAckTuple> sackBlocks = null;
+            if (pkb.tcp.isRemoteSackPermitted() && ack >= oldAckSeq && ack <= pkb.tcp.sendingQueue.getFetchSeq()) {
+                sackBlocks = parseSackBlocks(pkb.tcp, tcpPkt);
+                if (sackBlocks != null) {
+                    pkb.tcp.sendingQueue.markSackRetransmitSegments(sackBlocks);
+                    for (var gap : pkb.tcp.sendingQueue.fetchSackGaps()) {
+                        sendTcpPsh(pkb.network, pkb.tcp, gap);
+                    }
+                }
+            }
             if (ack > oldAckSeq) {
                 // when new data is acked, immediately try to send more data
                 // rather than waiting for the retransmission timer to expire
@@ -318,21 +329,16 @@ public class TcpStack extends Node {
                 }
                 _tcpStartRetransmission(pkb.network, pkb.tcp);
             } else {
-                List<SAckTuple> sackBlocks = null;
-                if (pkb.tcp.isRemoteSackPermitted()) {
-                    sackBlocks = parseSackBlocks(pkb.tcp, tcpPkt);
-                }
-                if (sackBlocks != null && !sackBlocks.isEmpty()) {
-                    startSackRetransmit(pkb.network, pkb.tcp, sackBlocks);
-                } else if (tcpPkt.getData().length() == 0) {
-                    // fast retransmit: trigger after N duplicate ACKs
-                    int dupCount = pkb.tcp.sendingQueue.incrementDupAckCount();
-                    if (dupCount >= 3) {
+                if (sackBlocks == null && tcpPkt.getData().length() == 0 && ack == oldAckSeq
+                    && pkb.tcp.sendingQueue.getBytesInFlight() > 0 && oldWindow == pkb.tcp.sendingQueue.getWindow()) {
+                    if (pkb.tcp.sendingQueue.incrementDupAckCount() >= 3) {
                         pkb.tcp.sendingQueue.resetDupAckCount();
                         transmitTcpPsh(pkb.network, pkb.tcp, new RetransContext().retransmissionCount(1));
                     }
                 }
-                if ((sackBlocks != null || tcpPkt.getData().length() == 0) && pkb.tcp.retransmissionTimer == null) {
+                boolean windowOpened = pkb.tcp.sendingQueue.getWindow() > oldWindow
+                    && pkb.tcp.sendingQueue.getFetchSeq() < pkb.tcp.sendingQueue.getLatestSeq();
+                if (windowOpened || ((sackBlocks != null || tcpPkt.getData().length() == 0) && pkb.tcp.retransmissionTimer == null)) {
                     _tcpStartRetransmission(pkb.network, pkb.tcp);
                 }
             }
@@ -564,9 +570,6 @@ public class TcpStack extends Node {
         List<SAckTuple> blocks = null;
         for (var opt : tcpPkt.getOptions()) {
             if (opt.getKind() == Consts.TCP_OPTION_SACK) {
-                if (blocks == null) {
-                    blocks = new ArrayList<>(4);
-                }
                 ByteArray data = opt.getData();
                 if (data == null) continue;
                 int numBlocks = data.length() / 8;
@@ -576,23 +579,16 @@ public class TcpStack extends Node {
                     // extend the 32-bit block into our 64-bit sequence space
                     long extStart = TcpUtils.extendSeq(tcp.sendingQueue.getAckSeq(), start);
                     long extEnd = extStart + ((end - start) & 0xFFFFFFFFL);
+                    if (extStart < tcp.sendingQueue.getAckSeq() || extEnd <= extStart || extEnd > tcp.sendingQueue.getFetchSeq()) continue;
+                    if (blocks == null) blocks = new ArrayList<>(4);
                     blocks.add(new SAckTuple(extStart, extEnd));
                 }
             }
         }
         if (blocks != null) {
-            blocks.sort((a, b) -> (int) (a.seqBeginInclusive - b.seqBeginInclusive));
+            blocks.sort((a, b) -> Long.compare(a.seqBeginInclusive, b.seqBeginInclusive));
         }
         return blocks;
-    }
-
-    private void startSackRetransmit(VirtualNetwork network, TcpEntry tcp, List<SAckTuple> sackBlocks) {
-        tcp.sendingQueue.markSackRetransmitSegments(sackBlocks);
-        if (tcp.retransmissionTimer != null) {
-            tcp.retransmissionTimer.cancel();
-            tcp.retransmissionTimer = null;
-        }
-        setRetransmitTimer(network, tcp, new RetransContext().sackRetransmit().retransmissionCount(1));
     }
 
     private void _tcpStartRetransmission(VirtualNetwork network, TcpEntry tcp) {
@@ -609,11 +605,6 @@ public class TcpStack extends Node {
         assert Logger.lowLevelDebug("transmitTcp(" + network + "," + tcp + ")");
         if (tcpStackDebugOn) {
             Logger.alert("transmit tcp lastBeginSeq=" + ctx.lastBeginSeq + ", retransmissionCount=" + ctx.retransmissionCount);
-        }
-
-        if (tcp.retransmissionTimer != null) { // reset timer
-            tcp.retransmissionTimer.cancel();
-            tcp.retransmissionTimer = null;
         }
 
         // check whether need to reset the connection because of too many retransmits
@@ -647,6 +638,18 @@ public class TcpStack extends Node {
     }
 
     private void transmitTcpPsh(VirtualNetwork network, TcpEntry tcp, RetransContext ctx) {
+        if (tcp.sendingQueue.getWindow() == 0 && (tcp.sendingQueue.hasMoreData() || tcp.sendingQueue.needToSendFin())) {
+            if (ctx.retransmissionCount > 0) {
+                // Elicit the current window without consuming new sequence space.
+                var probe = TcpUtils.buildAckResponse(tcp);
+                probe.setSeqNum(tcp.sendingQueue.getAckSeq() - 1);
+                var pkb = PacketBuffer.fromPacket(network, TcpUtils.buildIpResponse(tcp, probe));
+                pkb.tcp = tcp;
+                _output(pkb);
+            }
+            if (tcp.retransmissionTimer == null) setRetransmitTimer(network, tcp, ctx);
+            return;
+        }
         // handle retransmission congestion before fetching
         if (ctx.retransmissionCount > 0) {
             if (!ctx.isSpecialAck() && ctx.retransmissionCount >= 2) {
@@ -730,6 +733,7 @@ public class TcpStack extends Node {
             tcp.retransmissionTimer.cancel();
         }
         tcp.retransmissionTimer = sw.getSelectorEventLoop().delay(finalDelay, () -> {
+            tcp.retransmissionTimer = null;
             ctx.retransmissionCount++;
             transmitTcp(network, tcp, ctx);
         });
@@ -738,7 +742,7 @@ public class TcpStack extends Node {
     private void afterTransmission(VirtualNetwork network, TcpEntry tcp) {
         assert Logger.lowLevelDebug("afterTransmission(" + network + "," + tcp + "," + ")");
 
-        if (tcp.requireClosing()) {
+        if (tcp.requireClosing() && !tcp.sendingQueue.hasMoreData()) {
             assert Logger.lowLevelDebug("need to be closed");
             _resetTcpConnection(network, tcp);
         }
