@@ -1,6 +1,8 @@
 package io.vproxy.test;
 
 import io.vproxy.test.cases.*;
+import io.vproxy.vproxyx.websocks.uot.*;
+import io.vproxy.vswitch.iface.*;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 
@@ -42,8 +44,8 @@ import org.junit.runners.Suite;
     TestUtilities.class,
     TestByteArrayBuilder.class,
     TestSwitch.class,
-    io.vproxy.vswitch.iface.TestXdpPacketCopy.class,
-    io.vproxy.vproxyx.websocks.uot.TestGatewayReadiness.class,
+    TestXdpPacketCopy.class,
+    TestGatewayReadiness.class,
     TestFlowParser.class,
     TestFlowGen.class,
     TestVPWSAgentConfig.class,
