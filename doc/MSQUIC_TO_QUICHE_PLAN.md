@@ -39,7 +39,10 @@
 | 流 | `quiche_conn_readable/writable`、`quiche_conn_stream_recv/send/capacity/shutdown/priority`、对端开流额度。绑定 FIN、RESET/STOP 的应用错误码与 iterator 的释放。 |
 | H3 与 DATAGRAM | `quiche_h3_conn_new_with_transport/poll`、事件释放、请求/响应头和 body、GOAWAY、`quiche_h3_dgram_enabled_by_peer` 及 `quiche_conn_dgram_*`。头部遍历在 shim 内同步复制到有大小上限的调用方缓冲，避免长期保存回调或 Rust 借出的指针。 |
 
-原生配置在发布给端点前完成证书加载，每个 owner 持有独立配置实例。以 `AutoCloseable` 管理 native 对象；临时 out 参数与地址使用调用内的 confined arena，端点复用直接包缓冲。迭代器、H3 event、对端证书、协商 ALPN 的借用数据在下次推进或 free 前消费或复制。失败路径按分配逆序释放。库加载器校验 shim ABI 和 quiche 版本，延迟到首次启用 QUIC；纯 TCP 启动不依赖原生包。[仓库 PNI 配置](../build.gradle) · [quiche C ABI](https://github.com/cloudflare/quiche/blob/0.30.1/quiche/include/quiche.h)
+原生对象生命周期与库加载约束：
+- **配置隔离**：原生配置在发布给端点前完成证书加载，每个 owner 持有独立配置实例。
+- **内存与释放**：以 `AutoCloseable` 管理 native 对象；临时 out 参数与地址使用调用内的 confined arena，端点复用直接包缓冲。迭代器、H3 event、对端证书、协商 ALPN 的借用数据必须在下次推进或 free 前消费或复制。失败路径按分配逆序释放。
+- **延迟加载**：库加载器校验 shim ABI 和 quiche 版本，延迟到首次启用 QUIC；纯 TCP 启动不依赖原生包。[仓库 PNI 配置](../build.gradle) · [quiche C ABI](https://github.com/cloudflare/quiche/blob/0.30.1/quiche/include/quiche.h)
 
 ## 3. SelectorEventLoop 如何驱动传输
 
@@ -47,19 +50,37 @@
 
 ### 线程和 UDP 地址
 
-- 创建端点时显式传入 owner 和底层 `FDs` 或已绑定的 `DatagramFD`，明确关停时谁负责 close。用底层 provider 的 `openDatagramFD()`，避免调用流适配器 `QuicFDs.openDatagramFD()`。先绑定、设为非阻塞并完成注册，再向调用方报告监听成功。初始化任一步失败，撤销已完成的步骤。
-- owner 是普通 `EventLoopWrapper.loop()` 用 `VProxyThread.create` 启动的线程。一个 UDP FD 只注册到一个 selector。CID 表、连接、H3 和 timer 都在 owner 上变更。外部命令用 `runOnLoop` 投递，缓冲随命令移交或复制。一次驱动中的应用回调只排队，使用 `nextTick` 合并后续推进，避免同步重入 FFM。
-- 首版一个服务监听端口由一个 owner 收包、计算协议并处理对应虚拟流。vpws 该 listener 的 accept loop 和 handle loop 均固定到此 owner；客户端按业务 loop 建端点/复用连接。多监听地址可显式分配到不同 loop。这限制单监听端口的并行度，但消除了首次迁移对跨线程虚拟 FD 和 `SO_REUSEPORT` 的依赖。若基准要求多核扩展，再按 CID 分发到固定 owner，并由 UDP 所属 loop 发送。
-- `DatagramFD.receive(ByteBuffer)` 只给对端地址，`send(ByteBuffer, IPPort)` 只指定对端。绑定具体地址时用 FD 的实际本地地址/端口填写 `quiche_recv_info.to`，按 `send_info.from/to` 选择对应 FD。客户端按路由选择可用本地 IP（虚拟网络由其 provider 选），验证端口 0 绑定后取回实际端口；Windows 当前缓存传给 bind 的地址，需补实际端口回读。缓冲大小按可接收的完整 UDP 报文配置，另行校验 QUIC 长度，避免截断或 Windows 因接收缓冲过小持续返回 null。
-- **保留 vpws 的通配监听是发布条件。** 对 POSIX/Windows 在 DatagramFD 层增加可选的本地目的地址接收和指定源地址发送能力，由 provider 实现 packet-info。现有方法继续可用。对没有该能力的 JDK provider，将通配监听映射到逐本地地址绑定的 FD，统一端口和 CID 表，跟踪地址增删、处理双栈重复及绑定失败；端口 0 先绑定一项，再用分配的端口绑定其余项。VSwitch 的 `bind` 已拒绝 any 地址，按虚拟网络的具体 IP 绑定。不能正确表达路径时，返回可诊断的绑定错误。禁止将 `0.0.0.0` 或 `::` 当作实际收包目的地址。[DatagramFD 契约](../base/src/main/java/io/vproxy/vfd/AbstractDatagramFD.java) · [Windows 实现](../base/src/main/java/io/vproxy/vfd/windows/WindowsDatagramFD.java) · [虚拟交换机实现](../core/src/main/java/io/vproxy/vswitch/stack/fd/VSwitchDatagramFD.java)
+- **端点初始化与关闭**：创建端点时显式传入 owner 和底层 `FDs` 或已绑定的 `DatagramFD`，明确关停时谁负责 close。必须使用底层 provider 的 `openDatagramFD()`，避免调用流适配器 `QuicFDs.openDatagramFD()`。先绑定、设为非阻塞并完成注册，再向调用方报告监听成功；初始化任一步失败，撤销已完成的步骤。
+- **单线程所有权（owner）**：owner 是普通 `EventLoopWrapper.loop()` 用 `VProxyThread.create` 启动的线程。一个 UDP FD 只注册到一个 selector；CID 表、连接、H3 和 timer 均在 owner 上变更。外部命令用 `runOnLoop` 投递，缓冲随命令移交或复制。一次驱动中的应用回调只排队，使用 `nextTick` 合并后续推进，避免同步重入 FFM。
+- **首版单端口单 owner 模型**：一个服务监听端口由一个 owner 收包、计算协议并处理对应虚拟流。vpws 该 listener 的 accept loop 和 handle loop 均固定到此 owner；客户端按业务 loop 建端点/复用连接。多监听地址可显式分配到不同 loop。这限制了单监听端口的并行度，但消除了首次迁移对跨线程虚拟 FD 和 `SO_REUSEPORT` 的依赖。若后续基准要求多核扩展，再按 CID 分发到固定 owner，并由 UDP 所属 loop 发送。
+- **UDP 地址与缓冲**：`DatagramFD.receive(ByteBuffer)` 只给对端地址，`send(ByteBuffer, IPPort)` 只指定对端。绑定具体地址时用 FD 的实际本地地址/端口填写 `quiche_recv_info.to`，按 `send_info.from/to` 选择对应 FD。客户端按路由选择可用本地 IP（虚拟网络由其 provider 选），验证端口 0 绑定后取回实际端口（Windows 当前缓存传给 bind 的地址，需补实际端口回读）。缓冲大小按可接收的完整 UDP 报文配置，另行校验 QUIC 长度，避免截断或 Windows 因接收缓冲过小持续返回 null。
+- **通配监听（发布条件）**：保留 vpws 的通配监听是发布条件，禁止将 `0.0.0.0` 或 `::` 当作实际收包目的地址。
+  - POSIX / Windows：在 `DatagramFD` 层增加可选的本地目的地址接收和指定源地址发送能力，由 provider 实现 packet-info；现有方法继续可用。
+  - 无 packet-info 能力的 JDK provider：将通配监听映射到逐本地地址绑定的 FD，统一端口和 CID 表，跟踪地址增删、处理双栈重复及绑定失败；端口 0 先绑定一项，再用分配的端口绑定其余项。
+  - VSwitch：`bind` 已拒绝 any 地址，按虚拟网络的具体 IP 绑定。不能正确表达路径时，返回可诊断的绑定错误。[DatagramFD 契约](../base/src/main/java/io/vproxy/vfd/AbstractDatagramFD.java) · [Windows 实现](../base/src/main/java/io/vproxy/vfd/windows/WindowsDatagramFD.java) · [虚拟交换机实现](../core/src/main/java/io/vproxy/vswitch/stack/fd/VSwitchDatagramFD.java)
 
 ### 每次推进的顺序
 
-1. **收包与路由。** readable 时逐报文读到 `receive == null` 或本轮预算用尽。由 `quiche_header_info` 解析 DCID；本地签发固定长度 CID 以解析短头。已知 CID 找到原连接，地址变化仍交由同一连接做路径验证。服务端只为有效 Initial 创建状态。对符合条件的不支持版本回复版本协商。建议首版采用 Retry：生成有完整性保护、绑定客户端地址、有效期、原始 DCID 与 Retry SCID 的 token；验证后把 Retry SCID 作本地 SCID，原始 DCID 作 `quiche_accept` 的 ODCID，然后将该 Initial 喂给新连接。重复 Initial 复用连接。限制未验证请求的应答大小、速率及半开连接数。管理所有有效本地 SCID 的路由，签发/退役/关闭同步更新表。客户端创建连接后立即驱动首次发包。
-2. **推进连接和应用。** 对每个收到的 UDP payload 调 `quiche_conn_recv`，传真实 from/to。只有握手成功、ALPN 和应用要求的身份校验完成，才发布连接。原始 QUIC 模式通知就绪流并取 DATAGRAM；H3 模式由 H3 独占流解析并读取请求关联的 DATAGRAM。应用写流、发送 DATAGRAM、消费缓冲释放流控额度、关闭、timeout 都要触发后续 flush。
-3. **发包与背压。** 在公平预算内循环 `quiche_conn_send` 至 DONE。每个正长度结果连同 from/to 和 pacing 截止时间作为完整 UDP 报文交给 DatagramFD。若 send 返回 0，保留**同一份已生成的密文**，等 FD writable 再尝试发送。UDP 短写作为端点 I/O 异常处理；不得把余下字节另发一包。仅在 FD 被阻塞时订阅 writable，排空即撤销。pacing 等待走 timer。限制待发密文的包数/字节数，达到上限先停取 `conn_send`；各连接轮转，预算用尽后排下一轮。释放/复用缓冲前确认 provider 已消费或复制。
-4. **超时与 pacing。** 每次状态变化后重算 `quiche_conn_timeout_as_nanos`，`UINT64_MAX` 表示无 timer，0 表示已到期。每端点维护下一批协议超时与待发包的最早期限，一个可取消的 `TimerEvent` 唤醒 owner。按单调时钟复核，协议超时才调 `quiche_conn_on_timeout`，随后再 flush。selector 的 `delay(int)` 以毫秒计，对正延迟向上取整并限幅，过期用一次合并的 nextTick；代次号屏蔽旧 timer。Linux 的 `send_info.at` 在 shim 内按同一原生单调时钟换算相对延迟，禁止直接与 Java 时间戳相减。0.30.1 的 macOS/Windows FFI 将 at 填零，首版在这些平台显式关闭 quiche pacing 并限制每轮突发包数，记录吞吐和抖动。[固定版本的时间转换](https://github.com/cloudflare/quiche/blob/0.30.1/quiche/src/ffi.rs)
-5. **关停。** 拒绝新请求并移出可复用连接池，已有连接执行 close、flush 和 draining，继续按需保留 CID 和定时器，直到 `quiche_conn_is_closed` 或端点强制关闭期限。以连接实例身份删除缓存项，避免旧关闭回调移除新连接。在 owner 上依次清除挂起操作、虚拟 FD、H3 event/session、QUIC handle、timer/CID 表和 UDP 注册，最后关闭自有 FD、配置及 arena。loop 停止前执行端点关停；删除失败、注册途中关闭和重复 close 均需可收敛。
+1. **收包与路由**：readable 时逐报文读到 `receive == null` 或本轮预算用尽。
+   - **CID 解析与匹配**：由 `quiche_header_info` 解析 DCID；本地签发固定长度 CID 以解析短头。已知 CID 找到原连接，地址变化仍交由同一连接做路径验证。
+   - **建连、版本协商与 Retry**：服务端只为有效 Initial 创建状态，对符合条件的不支持版本回复版本协商。建议首版采用 Retry：生成有完整性保护、绑定客户端地址、有效期、原始 DCID 与 Retry SCID 的 token；验证后把 Retry SCID 作本地 SCID，原始 DCID 作 `quiche_accept` 的 ODCID，然后将该 Initial 喂给新连接。重复 Initial 复用连接。
+   - **防滥用与表维护**：限制未验证请求的应答大小、速率及半开连接数。管理所有有效本地 SCID 的路由，签发/退役/关闭同步更新表。客户端创建连接后立即驱动首次发包。
+2. **推进连接和应用**：对每个收到的 UDP payload 调 `quiche_conn_recv`，传真实 from/to。只有握手成功、ALPN 和应用要求的身份校验完成，才发布连接。
+   - 原始 QUIC 模式：通知就绪流并取 DATAGRAM。
+   - H3 模式：由 H3 独占流解析并读取请求关联的 DATAGRAM。
+   - 触发 flush：应用写流、发送 DATAGRAM、消费缓冲释放流控额度、关闭、timeout 都要触发后续 flush。
+3. **发包与背压**：在公平预算内循环 `quiche_conn_send` 至 DONE。
+   - 每个正长度结果连同 from/to 和 pacing 截止时间作为完整 UDP 报文交给 `DatagramFD`。
+   - **背压与短写**：若 `send` 返回 0，保留**同一份已生成的密文**，等 FD writable 再尝试发送。UDP 短写作为端点 I/O 异常处理，不得把余下字节另发一包。仅在 FD 被阻塞时订阅 writable，排空即撤销。
+   - **队列与轮转**：pacing 等待走 timer。限制待发密文的包数/字节数，达到上限先停取 `conn_send`；各连接轮转，预算用尽后排下一轮。释放/复用缓冲前确认 provider 已消费或复制。
+4. **超时与 pacing**：每次状态变化后重算 `quiche_conn_timeout_as_nanos`（`UINT64_MAX` 表示无 timer，0 表示已到期）。
+   - 每端点维护下一批协议超时与待发包的最早期限，一个可取消的 `TimerEvent` 唤醒 owner。按单调时钟复核，协议超时才调 `quiche_conn_on_timeout`，随后再 flush。
+   - selector 的 `delay(int)` 以毫秒计，对正延迟向上取整并限幅，过期用一次合并的 `nextTick`；代次号屏蔽旧 timer。
+   - **平台差异**：Linux 的 `send_info.at` 在 shim 内按同一原生单调时钟换算相对延迟，禁止直接与 Java 时间戳相减。0.30.1 的 macOS/Windows FFI 将 `at` 填零，首版在这些平台显式关闭 quiche pacing 并限制每轮突发包数，记录吞吐和抖动。[固定版本的时间转换](https://github.com/cloudflare/quiche/blob/0.30.1/quiche/src/ffi.rs)
+5. **关停**：拒绝新请求并移出可复用连接池，已有连接执行 close、flush 和 draining，继续按需保留 CID 和定时器，直到 `quiche_conn_is_closed` 或端点强制关闭期限。
+   - 以连接实例身份删除缓存项，避免旧关闭回调移除新连接。
+   - 在 owner 上依次清除：挂起操作 → 虚拟 FD → H3 event/session → QUIC handle → timer/CID 表 → UDP 注册，最后关闭自有 FD、配置及 arena。
+   - loop 停止前执行端点关停；删除失败、注册途中关闭和重复 close 均需可收敛。
 
 ## 4. 让 QUIC 流继续表现为 vproxy FD
 
@@ -70,16 +91,18 @@
 | `read/write` | 用 stream recv/send 的实际字节数移动 ByteBuffer position。流控受限或本轮无数据返回 0；数据和 FIN 同到时先交付数据，读尽后返回 -1。发送方只观察“quiche 已接受的字节”。当连接或流额度恢复时重新置 writable，消除持续空唤醒。保存 stream ID 和错误码，流 reset/stop 按方向通知，不连带关闭兄弟流。 |
 | `shutdownOutput/close` | 已接收的写入按顺序提交后发送 FIN，包括零字节 FIN；阻塞时保留待提交状态。半关闭后继续读取。主动中止分别使用 stream shutdown 的读/写方向。异常、EOF 和连接关闭唤醒等待中的虚拟 FD，清理 delegate 与 selector 兴趣。 |
 
-传输参数必须显式指定，包括连接窗口、双向流两端窗口、单向流窗口、双/单向流额度、最大 UDP payload 和 idle timeout。现有 helper 使用 90 秒（Nexus 120 秒），旧 `MsQuicUtils.newSettings` 还设置 BBR、32767 个双/单向流上限和服务端 resumption/0-RTT。提议以原 idle timeout 为兼容值，窗口与流数按内存预算测试，拥塞控制记录算法及基准结果。首版业务数据在 1-RTT 后放行，重连采用完整握手，避免代理认证和非幂等请求被早期数据重放；单列评估重连延迟。
+传输参数必须显式指定，包括连接窗口、双向流两端窗口、单向流窗口、双/单向流额度、最大 UDP payload 和 idle timeout：
+- **兼容基线**：现有 helper 使用 90 秒 idle timeout（Nexus 为 120 秒）；旧 `MsQuicUtils.newSettings` 还设置 BBR、32767 个双/单向流上限和服务端 resumption/0-RTT。
+- **首版策略**：以原 idle timeout 为兼容值，窗口与流数按内存预算测试，拥塞控制记录算法及基准结果。首版业务数据在 1-RTT 后放行，重连采用完整握手，避免代理认证和非幂等请求被早期数据重放；重连延迟另行单列评估。
 
 ## 5. 迁移 vpws 与 ProxyNexus
 
 **vpws 升级顺序。** 保留 `websocks:quic://`、`agent.quic.enabled/cacerts`、现有校验开关、服务端 `quic [quic-listen ...] certpem ... keypem ...` 及现有配置互斥检查。首版保持 vpws 专用 UDP 监听的历史 ALPN `h3`，在该监听上只启用原始 WebSocks 流。真正的 HTTP/3 使用另一个 UDP 端点并协商标准 `h3`。两者不可在同一套地址和 ALPN 上靠首包内容猜测。未来若需同端口，先让两端支持 vpws 私有 ALPN（建议 `vpws/1`），等旧端退出，再把该端口的 `h3` 分配给 HTTP/3。
 
-- Agent/Server 改用已有的普通 worker 创建循环，遵守现有 worker 数设置。重写 `WebSocksQuicHelper` 生成客户端/服务端配置。在 `ConfigProcessor`、`SharedData` 和 `CommonProcess.makeRawConnection(loop,...)` 中按实际业务 loop 获取 `QuicFDs`；保留现有 connector、RingBuffer、Upgrade/认证和 QUIC 不走空闲 WebSocks 连接池的逻辑。传入配置中的原始 hostname 作为 SNI 与证书校验身份，把解析的 IP 仅作传输地址。IP 字面量按 IP SAN 校验。系统信任根与指定 CA 的行为需要在各发布平台实测，缺失信任根时报告配置错误。
-- Server 保留 PEM 链文件顺序、私钥和 UDP 端口（默认同 TCP 端口）。由实际端点 bind 报告冲突，移除使用默认 provider 的 `ServerSock.checkBindUDP` 预探测。保留 `ServerSock.create(..., quicFDs)` 的流监听入口。将 QUIC listener 的 owner 随 server 一起保存，替换当前对该 listener 使用 `worker.next()` 分配 accept/handle 的逻辑；保持已经加密的连接分支。旧 Agent ↔ 新 Server、新 Agent ↔ 旧 Server 均以真实代理请求验收。
-- `ProxyNexus/NexusContext` 使用同 loop 的客户端和服务端端点替换 registration/configuration。`NexusPeer` 保留指定本地 UDP 端口与 5 秒重连、连接身份比对及旧连接清理。`NexusQuicListenerCallback` 替换为 owner 上的连接事件。`StreamHandlers.kt` 从流取得所属 Java 连接并创建双向流。`NexusUtils` 用 `quiche_conn_stream_priority` 将控制流设为高于代理流的 urgency，显式保留双方发起控制流的顺序和 10 秒控制流超时。
-- **Nexus 的双向认证单独验收。** 客户端加载自己的 PEM 链/私钥和验证根。服务端设置验证根并验证对端证书。0.30.1 的 `verify_peer(true)` 在服务端仍允许客户端不提供证书，故还须在握手完成时检查 `quiche_conn_peer_cert` 非空，缺证书立即关闭；在此之前禁止创建 peer、流或交付应用数据。若须在 TLS 握手层直接拒绝匿名客户端，用 shim 配置同一 BoringSSL 后端的强制客户端证书模式，并验证所有权。未带证书、错误 CA、有效证书三种情况均要覆盖。[quiche 的服务器证书验证语义](https://github.com/cloudflare/quiche/blob/0.30.1/quiche/src/lib.rs)
+- **vpws Agent**：改用已有的普通 worker 创建循环，遵守现有 worker 数设置。重写 `WebSocksQuicHelper` 生成客户端/服务端配置。在 `ConfigProcessor`、`SharedData` 和 `CommonProcess.makeRawConnection(loop,...)` 中按实际业务 loop 获取 `QuicFDs`；保留现有 connector、RingBuffer、Upgrade/认证和 QUIC 不走空闲 WebSocks 连接池的逻辑。传入配置中的原始 hostname 作为 SNI 与证书校验身份，把解析的 IP 仅作传输地址；IP 字面量按 IP SAN 校验。系统信任根与指定 CA 的行为需要在各发布平台实测，缺失信任根时报告配置错误。
+- **vpws Server**：保留 PEM 链文件顺序、私钥和 UDP 端口（默认同 TCP 端口）。由实际端点 bind 报告冲突，移除使用默认 provider 的 `ServerSock.checkBindUDP` 预探测。保留 `ServerSock.create(..., quicFDs)` 的流监听入口。将 QUIC listener 的 owner 随 server 一起保存，替换当前对该 listener 使用 `worker.next()` 分配 accept/handle 的逻辑；保持已经加密的连接分支。旧 Agent ↔ 新 Server、新 Agent ↔ 旧 Server 均以真实代理请求验收。
+- **ProxyNexus**：`ProxyNexus/NexusContext` 使用同 loop 的客户端和服务端端点替换 registration/configuration。`NexusPeer` 保留指定本地 UDP 端口与 5 秒重连、连接身份比对及旧连接清理。`NexusQuicListenerCallback` 替换为 owner 上的连接事件。`StreamHandlers.kt` 从流取得所属 Java 连接并创建双向流。`NexusUtils` 用 `quiche_conn_stream_priority` 将控制流设为高于代理流的 urgency，显式保留双方发起控制流的顺序和 10 秒控制流超时。
+- **Nexus 双向认证（单独验收）**：客户端加载自己的 PEM 链/私钥和验证根；服务端设置验证根并验证对端证书。0.30.1 的 `verify_peer(true)` 在服务端仍允许客户端不提供证书，故还须在握手完成时检查 `quiche_conn_peer_cert` 非空，缺证书立即关闭；在此之前禁止创建 peer、流或交付应用数据。若须在 TLS 握手层直接拒绝匿名客户端，用 shim 配置同一 BoringSSL 后端的强制客户端证书模式，并验证所有权。未带证书、错误 CA、有效证书三种情况均要覆盖。[quiche 的服务器证书验证语义](https://github.com/cloudflare/quiche/blob/0.30.1/quiche/src/lib.rs)
 
 ## 6. 标准 HTTP/3 与不重传 DATAGRAM
 
