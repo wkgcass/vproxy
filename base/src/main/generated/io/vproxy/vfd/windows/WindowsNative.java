@@ -117,6 +117,22 @@ public class WindowsNative {
         }
     }
 
+    private static final MethodHandle updateConnectContextMH = PanamaUtils.lookupPNIFunction(new PNILinkOptions().setCritical(true), "Java_io_vproxy_vfd_windows_WindowsNative_updateConnectContext", io.vproxy.vfd.windows.SOCKET.LAYOUT.getClass() /* socket */);
+
+    public void updateConnectContext(PNIEnv ENV, io.vproxy.vfd.windows.SOCKET socket) throws java.io.IOException {
+        ENV.reset();
+        int ERR;
+        try {
+            ERR = (int) updateConnectContextMH.invokeExact(ENV.MEMORY, (MemorySegment) (socket == null ? MemorySegment.NULL : socket.MEMORY));
+        } catch (Throwable THROWABLE) {
+            throw PanamaUtils.convertInvokeExactException(THROWABLE);
+        }
+        if (ERR != 0) {
+            ENV.throwIf(java.io.IOException.class);
+            ENV.throwLast();
+        }
+    }
+
     private static final MethodHandle tcpConnectMH = PanamaUtils.lookupPNIFunction(new PNILinkOptions().setCritical(true), "Java_io_vproxy_vfd_windows_WindowsNative_tcpConnect", io.vproxy.vfd.windows.VIOContext.LAYOUT.getClass() /* ctx */, boolean.class /* v4 */, io.vproxy.vfd.posix.SocketAddressUnion.LAYOUT.getClass() /* addr */);
 
     public boolean tcpConnect(PNIEnv ENV, io.vproxy.vfd.windows.VIOContext ctx, boolean v4, io.vproxy.vfd.posix.SocketAddressUnion addr) throws java.io.IOException {
@@ -235,6 +251,22 @@ public class WindowsNative {
         }
     }
 
+    private static final MethodHandle shutdownOutputMH = PanamaUtils.lookupPNIFunction(new PNILinkOptions().setCritical(true), "Java_io_vproxy_vfd_windows_WindowsNative_shutdownOutput", io.vproxy.vfd.windows.SOCKET.LAYOUT.getClass() /* socket */);
+
+    public void shutdownOutput(PNIEnv ENV, io.vproxy.vfd.windows.SOCKET socket) throws java.io.IOException {
+        ENV.reset();
+        int ERR;
+        try {
+            ERR = (int) shutdownOutputMH.invokeExact(ENV.MEMORY, (MemorySegment) (socket == null ? MemorySegment.NULL : socket.MEMORY));
+        } catch (Throwable THROWABLE) {
+            throw PanamaUtils.convertInvokeExactException(THROWABLE);
+        }
+        if (ERR != 0) {
+            ENV.throwIf(java.io.IOException.class);
+            ENV.throwLast();
+        }
+    }
+
     private static final MethodHandle writeFileMH = PanamaUtils.lookupPNIFunction(new PNILinkOptions().setCritical(true), "Java_io_vproxy_vfd_windows_WindowsNative_writeFile", io.vproxy.vfd.windows.VIOContext.LAYOUT.getClass() /* ctx */);
 
     public int writeFile(PNIEnv ENV, io.vproxy.vfd.windows.VIOContext ctx) throws java.io.IOException {
@@ -269,4 +301,4 @@ public class WindowsNative {
     }
 }
 // metadata.generator-version: pni 22.0.0.20
-// sha256:6d7887aea70d8556da876276e0513196811036b3762c0735820601194c950709
+// sha256:04405d4d39087d1820e0d4ce47e33a2d0a7cca03f35abc519989e30868cd8d74

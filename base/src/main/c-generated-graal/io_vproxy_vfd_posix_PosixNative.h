@@ -28,10 +28,8 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeWritable(PNIEnv_int
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_openPipe(PNIEnv_void * env, PNIBuf_int * fds);
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeCreateEventLoop(PNIEnv_long * env, int32_t setsize, int32_t epfd, uint8_t preferPoll);
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeGetFired(PNIEnv_pointer * env, int64_t ae);
-JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeGetFiredExtra(PNIEnv_pointer * env, int64_t ae);
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeApiPoll(PNIEnv_int * env, int64_t ae, int64_t wait);
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeApiPollNow(PNIEnv_int * env, int64_t ae);
-JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeGetFiredExtraNum(PNIEnv_int * env, int64_t ae);
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeCreateFileEvent(PNIEnv_void * env, int64_t ae, int32_t fd, int32_t mask);
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeUpdateFileEvent(PNIEnv_void * env, int64_t ae, int32_t fd, int32_t mask);
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeDeleteFileEvent(PNIEnv_void * env, int64_t ae, int32_t fd);
@@ -82,4 +80,4 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_setCoreAffinityForCur
 #endif
 #endif // _Included_io_vproxy_vfd_posix_PosixNative
 // metadata.generator-version: pni 22.0.0.17
-// sha256:1e84eb47f36e590566f1bbbf692bdba8e228a6ba2a5900b4e62f016ecfb9a38b
+// sha256:7e633b9fbfaa85ee31f22f75ef00a2dfc7cf03cde50bfe3eb968b6858a6ea827
