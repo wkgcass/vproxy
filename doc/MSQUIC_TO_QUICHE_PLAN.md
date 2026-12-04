@@ -124,7 +124,7 @@
 3. **对齐 Java 发布物。** 在 `settings.gradle` 和根 `build.gradle` 中移除 `msquic-dummy` 的 include、发布列表和 `:lib/:all` 依赖，删除 dummy 工程。去掉外部 msquic-java template、Java/Graal sourceSets、`msquicGenPath`、旧 filter、`runNative/QuicPoc` 的库路径。修改 `base/src/main/java/module-info.java` 的导出，只公开新的 Java QUIC/H3 API 和使用中的 FD API。更新 `all/.../GraalFeature.java` 的 Feature 与动态资源名，验证 `GenerateModuleInfo`、shadow jar、jlink、native-image 各自的 module graph。classpath 运行沿用 `--enable-native-access=ALL-UNNAMED`，模块路径启动时对实际发起 FFM 调用的模块授予 native access。对依赖旧 Java 导出或 Maven dummy 坐标的下游发布迁移说明。
 4. **对齐 native 发布物。** 重写 Makefile 的 `quic/quic-linux/quic-all`、Docker 交叉构建、`native/native-no-docker`、clean 和 jar-with-lib 装包清单。保持 `make quic` 为开发入口，明确依赖 libpni、绑定生成和 shim。按现有加载约定打包 `io/vproxy/libvpquiche-<arch>.so`、`.dylib` 和 `io/vproxy/vpquiche-<arch>.dll`。对现有 Linux/macOS 的 x86_64/aarch64 及 Windows x64 分别产出并实际加载，未验证的组合单独标注。更新 `.github/workflows/ci.yaml` 调用的 `misc/run-tests-in-docker.sh`（当前只构建 vfdposix）、编译镜像及 TeamCity 的 native 制品收集，防止拾取旧目录中的库。
 5. **清理源和生成物。** `.gitmodules` 中的 `msquic-java` 是子模块；`submodules/msquic` 则是由 `misc/init.sh` 另行克隆的 `2.4.5-modified`。前者移除 gitlink，后者移除下载/替换/清理脚本与 `.gitignore` 专项规则。删除旧的 `base/src/main/java/io/vproxy/msquic`、`pni-template/.../msquic`、`io_vproxy_msquic_MsQuic.c` 和旧构建脚本内容。按文件清除四棵 generated 树中的旧绑定，并在干净编译目录重新生成公共 Feature。保留 vfd、xdp 和 fubuki 的生成物。
-6. **清理 selector 适配。** 删除 `EventLoopGroup.getMsquicRegistration()`、特殊构造器及 `EventLoopGroupHolder` 初始化分支。旧配置键 `vproxy/event-loop-group-use-msquic` 若为 true，读配置时明确提示替换为普通 group 加显式指定的 worker loops；不得静默产生零 worker 的组。新配置不再序列化该键。同时审计 `IEventLoopGroup` 的外部 epfd 入口、before/after poll、`FDSelector.getFiredExtra*`、POSIX AE 和 Windows IOCP 的额外事件结构，先核对其他调用者再删专用路径。**libae 本身也有旧耦合**：更新 `submodules/libae` 的固定提交，移除 `src/msquic_userdata.h` 和 epoll/kqueue 的旧 userdata 分支，保留 vproxy 所需的其他改动；同步核对 Windows PNI 模板的对应布局。
+6. **清理 selector 适配。** 删除 `EventLoopGroup.getMsquicRegistration()`、特殊构造器、`EventLoopGroupHolder` 初始化分支及旧注解常量 `AnnotationKeys.EventLoopGroup_UseMsQuic` / `Annotations.EventLoopGroup_UseMsQuic`（旧配置即使残留该失效 annotation 也不再生效）。同时审计 `IEventLoopGroup` 的外部 epfd 入口、before/after poll、`FDSelector.getFiredExtra*`、POSIX AE 和 Windows IOCP 的额外事件结构，先核对其他调用者再删专用路径。**libae 本身也有旧耦合**：更新 `submodules/libae` 的固定提交，移除 `src/msquic_userdata.h` 和 epoll/kqueue 的旧 userdata 分支，保留 vproxy 所需的其他改动；同步核对 Windows PNI 模板的对应布局。
 7. **检查最终发行包。** 在全新 checkout 中拉取依赖、生成、编译和打包。扫描 tracked 运行时代码/脚本、子模块与 jar/jlink/native 资源，检查平台动态依赖（`ldd`、`otool -L`、`dumpbin /dependents`），确保不会加载或分发 `msquic`、`msquic-java` 或 legacy worker 符号。迁移说明和配置诊断可保留历史名称。Netty adaptor 的 native QUIC 是外部测试依赖，核验它的依赖范围，不把它引入生产作 JNI 后端。更新示例配置中的平台说明与 native 库错误提示。[Makefile](../Makefile) · [初始化脚本](../misc/init.sh) · [CI 测试入口](../misc/run-tests-in-docker.sh)
 
 ## 8. 分批交付与验证
@@ -149,7 +149,7 @@
 | 标准 H3 | 独立 H3 客户端对测试服务端、测试客户端对独立 H3 服务端各跑一次请求和响应（例如支持 HTTP/3 的 curl 作客户端）。覆盖并发请求、headers/body、部分写、GOAWAY、取消和错误 ALPN。普通 HTTP GET/POST 只测 HTTP 消息。 |
 | H3 Datagram | 与支持 RFC 9297 的对端在两个显式支持 DATAGRAM 的请求上双向交换（可用 CONNECT-UDP 测试对端/夹具，Context ID 由夹具处理）。使用不同 varint 长度的请求标识；注入丢失和乱序，断言不串请求、不重传。覆盖仅 transport 开启、H3 settings 尚未到达、已关闭请求、无语义请求、截断/溢出的 Quarter Stream ID。验证返回状态及流级/连接级错误。 |
 | 平台、线程与资源 | 跑 JDK DatagramFD、Linux POSIX、macOS kqueue、Windows IOCP、VSwitch 具体 IP。记录 owner、FD register/remove 和调用线程；连续启停、失败重试、大量流后确认 CID/timer/队列/arena/FD 回到基线。Linux 用系统调用跟踪配合调用栈、线程快照和计数型 FD，分别核验 OS FD 与虚拟 FD 的 UDP 流向。日志区分地址、超时、ALPN、TLS、流控及队列丢弃。 |
-| 构建与性能 | JVM 的开发库、jar-with-lib、模块路径与 Graal native-image 均做 QUIC 握手和 H3 冒烟；普通模式在缺少 QUIC 库时也运行。相同负载下与 A 比较握手 P50/P99、单/多流吞吐、CPU、直接/原生内存、DATAGRAM 丢弃及 selector 延迟。单 owner 的单端口吞吐和无 pacing 平台分别报告，作为是否需要多核路由或更细定时器的依据。 |
+| 构建与性能 | JVM 的开发库、jar-with-lib、模块路径与 Graal native-image 均做 QUIC 握手和 H3 冒烟；普通模式在缺少 QUIC 库时也运行。仅记录新后端的握手 P50/P99、单/多流吞吐、CPU、直接/原生内存、DATAGRAM 丢弃及 selector 延迟；不执行旧 MsQuic 性能测试或新旧性能对比。单 owner 的单端口吞吐和无 pacing 平台分别报告，作为是否需要多核路由或更细定时器的依据。macOS 仅验收普通 JDK 22 + quiche，不要求 jlink/native-image。 |
 
 建议新增 `TestQuicheTransport`、`TestQuicheWebSocks`、`TestQuicheHttp3` 等测试类，并注册进 [VSuite.java](../test/src/test/java/io/vproxy/test/VSuite.java)。在专门构建 native 的 CI 作业中，缺库、未运行或跳过互通用例都视为该作业失败。开发与 CI 以 JDK 22 运行；以下是相应批次实现后的验证入口，Windows 使用 Git Bash。
 
@@ -163,4 +163,188 @@ make quic
 ./gradlew --no-daemon :test:runTest
 ```
 
-以上测试类、构建产物及结果均属于迁移验收项。本次提交范围为设计文档。
+### 本轮性能记录（2026-12-03）
+
+测试入口为 `TestQuicheTransport.nativePerformance`，实现在 `QuicPerformanceTestSupport`。环境为 Windows 主机上的 WSL Linux、JDK 22、JDK `DatagramFD`、IPv4 loopback；quiche 使用默认 CUBIC，显式关闭 pacing，启用 Retry，单 owner。每次测量都新建客户端和服务端端点。吞吐负载为每条流双向各 2 MiB，校验全部内容及 FIN；正式测量前分别预热单流和四流各一次。握手测量九次，吞吐各测三次，结果包含客户端与服务端在同一线程上的协议处理。
+
+| 项目 | 原始样本 | 汇总 |
+| --- | --- | --- |
+| 握手 | `[50097800, 13129900, 11304600, 13496200, 10530100, 8565500, 9610600, 9611500, 10692200]` ns | P50 **10.692 ms**，P99 **50.098 ms**（九样本最近秩值，含首次运行离群值） |
+| 单流，双向各 2 MiB | `[168.528, 242.296, 149.615]` ms | `[11.867, 8.254, 13.368]` MiB/s（双向有效载荷合计） |
+| 四流共用一条连接，每流双向各 2 MiB | `[1601.989, 1610.565, 1670.125]` ms | `[4.994, 4.967, 4.790]` MiB/s（双向有效载荷合计） |
+
+单流对应进程 CPU 时间为 `[170, 530, 120]` ms，四流为 `[1650, 1860, 2030]` ms；此环境的 CPU 计时粒度较粗，不能与墙钟时间作高精度换算。单流 `onePoll()` 总耗时为 `[164.916, 237.367, 146.605]` ms，最大单次耗时为 `[3.552, 15.288, 2.661]` ms；四流分别为 `[1564.327, 1572.349, 1638.989]` ms 和 `[19.271, 18.334, 22.785]` ms。这里包含等待与协议处理，不等同于独立的 selector 调度延迟。
+
+单流直接缓冲区占用差量为 `[218331087, -313875266, 218527812]` 字节，四流为 `[-6948970, -7083305, -35519680]` 字节；单流 RSS 差量为 `[11829248, -36065280, 9658368]` 字节，四流为 `[6635520, 1675264, -1110016]` 字节。这些瞬时差量包含 JVM 缓冲区复用和回收影响，不能当作 native 峰值内存或泄漏结论，仍需专门的生命周期与原生内存测量。
+
+旧 MsQuic 的性能测试与新旧性能对比已按最新验收范围取消。此前的 `ListenerStart failed: 0x5c` 及关闭阻塞仅作为历史现象保留，不再是交付阻塞项，也不再据此推断性能。此前的 2 MiB echo `256.839 ms` 仅为历史参考，不是本轮同负载实测。
+
+复现命令（库路径按开发环境设置，Gradle 必须带 `--no-daemon`）：
+
+```bash
+./gradlew --no-daemon :test:runSingleTest \
+  -Dcase=io.vproxy.test.cases.TestQuicheTransport -Dmethod=nativePerformance
+```
+
+以上测试类、构建产物及结果均属于迁移验收项；独立对端互操作、目标平台运行和发行物验收不能以编译或本项目自互操作结果替代。
+
+### 独立 HTTP/3 互操作记录（2026-12-03）
+
+`misc/quiche/build-h3-interop.sh` 从固定的 quiche 提交重新生成暂存 workspace，构建官方 `quiche-client`、`quiche-server` 以及测试专用的 `vproxy-h3-interop`。后者使用同一个 quiche 0.30.1 库，不把 Java↔Java 自互操作当成独立对端验证。所有程序均通过真实 IPv4 UDP 与 JVM 通信，环境为 WSL Linux 和 JDK 22。测试目录现在按逆序递归清理，进程日志、等待超时和进程终止均有明确处理。
+
+| 对端与方向 | 已执行的场景与结果 |
+| --- | --- |
+| 官方 `quiche-client` → Java 服务端 | 一条连接上四个并发 POST；每个请求携带 128 KiB 确定性内容、`x-client: official` 和完整 headers。Java 逐字节验证请求，在每个 FINISHED 后返回 200 和 256 KiB 确定性响应，官方客户端的四个响应文件逐字节一致。 |
+| Java 客户端 → 官方 `quiche-server` | 一条连接上四个 GET `/stream-bytes/262144`，流 ID 为 0、4、8、12。逐个验证 200、`server: quiche`、content-length、262144 个 `0x57` 及 FIN；Java 客户端启用证书链校验。 |
+| Rust Extended CONNECT-UDP 客户端 ↔ Java 服务端 | Java 通过 `createHttp3Session(listener, true)` 开启 Extended CONNECT。65 个合法请求用于把第二条 DATAGRAM 请求分配到流 256；流 0 与 256 双向各传三个 DATAGRAM，覆盖一字节和两字节 Quarter Stream ID，并逐包检查内容、顺序和归属。流 4 在部分 DATA 后由 Rust 以应用错误码 91 取消，Java 验证该真实错误码；客户端发送 GOAWAY 时先刷新控制帧，再关闭 QUIC。最终 65 个响应头、64 个正常 FIN、一个 RESET、每方向六个（合计十二个）DATAGRAM 和 GOAWAY 均通过，Java 活跃请求表归零。 |
+
+普通 GET/POST 不承担 DATAGRAM 语义，符合 RFC 9297 的限制。`H3Session` 默认不改变现有会话的 Extended CONNECT 行为。`drainBody()` 遇到传输 RESET 时通过现有 QUIC 接口读取真实应用错误码，不再硬编码为 16；RESET 同时统一终止请求状态并丢弃其未写数据。
+
+另有 128 个请求按八个一批执行的生命周期回归，逐批确认双方 `activeRequestCount()` 和待写 body 字节数回到零，且调用方持有的已完成 `Request` 仍保留正确的双向 FIN 状态。完整 `TestQuicheHttp3` 实测 **9/9 通过**，覆盖原有内存、流控、真实 IPv4/IPv6、错误 ALPN 及以上独立对端场景。
+
+复现方式（native 头文件或 shim 改动后还需执行 `base/src/main/c/make-vpquiche.sh`）：
+
+```bash
+bash misc/quiche/build-h3-interop.sh
+./gradlew --no-daemon :test:runSingleTest \
+  -Dcase=io.vproxy.test.cases.TestQuicheHttp3
+```
+
+互操作作业使用 `-Dvproxy.test.quiche.required=true`，并用 `-Dvproxy.test.quiche.apps=<release-directory>` 指定上述三个二进制所在目录；缺少二进制时该作业失败而不是跳过。这里不代替 Windows、macOS 或发行包验证。
+
+### 原生平台验证（2026-12-03）
+
+Windows 使用 Rust 1.88.0、`x86_64-pc-windows-msvc` 和统一的 `/MD` CRT 构建了 quiche、BoringSSL 与 `vpquiche.dll`。C 探针实测 ABI 1、quiche 0.30.1、IPv4/IPv6 握手、流半关闭、DATAGRAM 与 HTTP/3 均通过；Java `nativeConfigLifecycle` 和 `nativeConnectionPair` 也已完成实际加载验证。
+
+`vfdwindows.dll` 使用本地 llvm-mingw 严格编译，日志确认 `USING WINDOWS NATIVE FDs Impl`。`nativeRealUdp` 与 `nativeWildcardUdp` 均在 `-Dvfd=windows -Dvproxy.test.quiche.required=true` 下通过，覆盖真实 IPv4/IPv6、通配监听、回包源地址和绑定失败回滚。JDK 后端的 `nativeRealUdp` 对照测试也通过。为达成这些结果，修正了 `AcceptEx` 的动态解析、`WSASendTo` 的 pending 处理、IPv6 地址/端口转换、端口 0 回读以及 UDP ICMP reset 行为。
+
+macOS arm64 已使用 Temurin JDK 22.0.1、Rust 1.88.0 和独立 CMake 3.30.5 完成 `make quic vfdposix` 与 `make quiche-probe`。探针实际验证 ABI 1、quiche 0.30.1、IPv4/IPv6 握手、流半关闭、DATAGRAM 和 HTTP/3。`PosixFDs` 现在先加载 `pni` 再加载 `vfdposix`，修复了 macOS 动态加载时报 `Library not loaded: libpni.dylib` 的问题；该修改后的 Linux POSIX Transport 也复验 **10/10** 通过。普通 JDK 下，JDK FD 与 POSIX/kqueue 的 H3 均为 **9/9、0 跳过**（含三个独立对端），Transport 均为 **10/10**，WebSocks 均为 **3/3**，Nexus 与 POC 均通过。按约定未执行 macOS jlink 或 native-image。旧 MsQuic 性能测试与对比已取消。
+
+### 全套回归与主机限制（2026-12-03）
+
+Windows 的完整 `TestQuicheHttp3` 已用 quiche 官方客户端、服务端和 Extended CONNECT-UDP 测试对端实测 **9 项、0 跳过、0 失败**。`nativeDatagramErrors` 的失败原因是测试推进了 `TestClockFDs` 虚拟时间，而 quiche 使用真实单调时钟，服务端虽已进入 draining，实际却未经过足够的关闭等待时间；并非 DATAGRAM 校验错误。测试的 5000 轮有界等待现在每轮真实等待 1 ms，同时保留原有断言；`H3Session.fail()` 会把 `initiateClose()` 的错误作为 suppressed exception 保留。
+
+Windows `runSuite -Dvproxy.test.quiche.required=true` 在前段回归通过后停在既有的 `TestSSL.sslProxy`，尚未执行到 quiche 测试，不能记为全套通过。该测试的 Vert.x 后端固定绑定 `39999`，主机的 TCP 排除范围为 `39871–40070`；实际没有 `39999` listener，而代理 `19999` 已监听，探测请求因没有可用后端被重置。测试既未等待异步 listen 的结果，也没有响应失败回调和等待上限，因此主测试线程停在 `TestSSL.java:551` 的 `Thread.sleep(1)`。已取消该次无法收敛的套件，没有通过删除断言或跳过 quiche 用例来掩盖失败。
+
+WSL 的 `runTest -Dvproxy.test.quiche.required=true` 中，`runCI` 为 **25 项、16 失败、1 跳过**，`runSuite` 未完成，不能记为全套通过。原始 socket 绑定 `7771–7774` 均返回 `PermissionError(13, 'Permission denied')`，而 `16309` 可正常绑定；Windows `TcpListener` 同样拒绝这些端口，主机保留范围 `7681–7980` 覆盖了它们。这解释了使用这些固定后端端口的 LB、SOCKS5、健康检查及其后续清理失败，但未把这些失败当作迁移回归通过的证据。
+
+POSIX `runPanamaTest` 为 **35 项中 33 通过、2 失败**：`createTapFD` 因没有 TAP 设备返回 `No such file or directory`，`setIpTransparent` 返回 `Protocol not available`。该任务仅覆盖 `TestPanamaGeneralPosix`，不是完整 POSIX 套件。Docker 镜像、插件和交叉构建验证按最新范围暂缓。macOS 普通 JDK 22 + quiche 已完成实测，范围见上节。
+
+### POSIX 回归修复与复验（2026-12-03）
+
+- 非 Windows 的 `finishConnect` 现在通过 `getsockopt(SO_ERROR)` 判断异步连接结果，拒绝连接抛出 `java.net.ConnectException`；`SelectorEventLoop` 在首次连接的同一轮同时收到 READ/WRITE 时先完成 `connected()`。新增真实拒绝连接和同时 READ/WRITE 的回归测试。
+- `PosixServerSocketFD` 与 `WindowsServerSocketFD` 在绑定端口 0 后回读内核分配的实际地址。POSIX 的 IPv4/IPv6 原生用例均已通过；Windows 的 TCP 服务端端口 0 也已由 `-Dvfd=windows` 的 `TestProtocols` **8/8** 实测通过。
+- `TestTcpLB` 的非回环 IPv4 夹具会实际试绑定，避免选中不可绑定地址。`TestProtocols` 改用端口 0，并在监听启动后从 `lb.servers` 回读端口。Dubbo 2.6.6 会把回环目的地址重写为自动探测的本机地址，测试仅在用例内暂存并恢复其 `LOCAL_ADDRESS` 缓存，实际 RPC 与双后端 5/5 分配断言保持不变。
+- 修复后 `TestTcpLB` **15/15**、`TestProtocols` **8/8** 通过；POSIX `runCI` 为 **24 通过、1 跳过、0 失败**，原有跳过为 `channelAndStateAndStatistics`。`changeWeight` 曾在两次 30 秒等待中超时，但原样单测及完整 CI 随后通过，未确认根因，也未修改断言或延长超时。
+- 完整 POSIX `runSuite` 最终为 **559 项、557 通过、1 失败、2 跳过**。其中 `TestQuicheTransport` **9/9**、`TestQuicheHttp3` **9/9**（包含三个官方/独立对端场景）、`TestQuicheWebSocks` **2/2**、`TestQuicheNexus` **1/1**、`TestQuichePoc` **1/1**，均无跳过。
+- 唯一失败为 `TestAutoProxy.downloadAndParseGfwList`：JDK `HttpsURLConnection` 在下载 GitHub 上的 gfwlist 前连接被拒绝，原样重跑仍失败；同地址 `curl` 也返回 `curl: (7)`，未进入 vproxy 代理路径。两个既有跳过为 `TestHttpClient.simpleClient` 与 `TestSSL.requestSite`。该外部网络故障不计为本地回归通过。
+- 标准 `runTest` 已实际执行 clean、编译、`runCI` 和 `runSuite`，日志为 `BUILD FAILED`。其中 CI 为 **24 通过、1 跳过、0 失败**；套件仍为上述 559 项，但新增 `nativeVirtualFDs` 一次 10 秒超时，因此合计 **557 通过、2 失败、2 跳过**。该用例原样复跑通过（8.235 秒），`debug=off` 对照也通过（4.738 秒）；失败现场的事件循环仍在处理流并输出日志。尚未确认时序波动根因，未修改其负载、断言或超时，不能记为完整套件通过。
+
+### 发行物验收记录（2026-12-03）
+
+- Linux 标准 `make image` 已从 clean 开始实际通过：普通 JDK 22 编译、GraalVM CE 22.0.2 native-image 链接、quiche 0.30.1 / Rust 1.88.0、vpxdp、libxdp 与 fubuki 均完成。Graal 构建先显式生成主项目和 vpxdp 的普通/Graal PNI；vpxdp Feature 使用独立类名，主 Feature 加载该类。`base:compileJava` 对 mock `org.graalvm.nativeimage` 模块增加必要的 exports。旧 xdp-tools 在当前 GCC/Clang 下的 const、冗余 `-c` 与缺失 `<limits.h>` 编译错误也已修正。
+- 最终 jar 在空 `java.library.path` 下明确输出包内资源 `found` 和 `System.load(...)`。JDK 与 POSIX FD 两种模式均输出 `ARTIFACT_QUICHE_H3_PASS 0.30.1` 和 `ARTIFACT_QUICHE_OFFICIAL_INTEROP_PASS`，实际覆盖 IPv4/IPv6、错误 ALPN、官方 client/server 与 Extended CONNECT-UDP。移除 jar 内 vpquiche 条目后，普通 TCP 代理仍输出 `ARTIFACT_PLAIN_TCP_PASS`。
+- 使用同一 jar 和正式 Feature 构建独立 `ArtifactSmoke` native-image，并在 POSIX FD 模式下完成上述真实 H3 与独立对端测试。探针需要像正式 `Main` 一样先通过 `Utils.loadDynamicLibrary("pni")` 加载包内 pni，否则后台线程的 PNI 初始化会走 `System.loadLibrary`；补齐这一初始化后通过。正式 `vproxy` 的 `version` 启动检查也通过。
+- jar CRC、quiche/BoringSSL 许可证、所需 Linux 原生库以及旧 MsQuic 条目检查通过。对从最终 jar 解出的 `libvpquiche`、`libvfdposix`、`libpni` 执行 `ldd` 均无缺失项或 MsQuic 依赖，动态符号中无 MsQuic；正式 native 可执行文件也通过了 `ldd`。这不代替其他原生库的加载测试。
+- POSIX `:test:runPanamaTest` 最终实测 **37 项、35 通过、2 失败**，新增 `finishConnectReportsConnectionRefused` 与 `serverSocketPortZero` 均通过。两个失败仍为无 TAP 设备的 `createTapFD` 和当前内核不支持的 `setIpTransparent`，不能记为该任务全绿。
+- Linux 标准 `make jlink` 已通过；`build/libs/vproxy.jar`、`build/image/lib/vproxy.jar` 与验收副本 SHA-256 完全一致，jlink 启动器的 `version` 检查通过。普通 jar 的模块路径测试也从包内加载 quiche 并输出 `ARTIFACT_MODULE_QUICHE_H3_PASS 0.30.1`，覆盖真实 IPv4/IPv6。测试夹具通过 `--patch-module` 加入，JUnit 可读性仅由临时 `--add-reads` 提供，没有扩大生产模块声明。
+- Windows 标准 `make jlink` 已从 clean 开始通过，最终 jar 含 `pni-x86_64.dll`、`vfdwindows-x86_64.dll`、`vpquiche-x86_64.dll` 及 quiche/BoringSSL 许可证，无 MsQuic 条目或旧原生符号。包内 DLL 与原生构建逐字节一致，并已通过 `dumpbin /dependents`；三个 jar 副本的 SHA-256 一致，`vproxy.bat version` 启动检查通过。构建脚本对 MSVC target 显式传递 bindgen/clang-sys 共同支持的 `-target <值>`，H3 第二阶段也单独设置；Windows fubuki 使用 UCRT 和 vcvars 提供的 MSVC `link.exe`，上述原生目标均已实际编译。
+- Windows 最终 jar 的 H3 与 native-image 复验见下节；Docker 和 macOS 验收仍是独立项目。以上结果不改变完整 `runTest` 中两个失败的记录。
+
+### Windows 收尾修复与跨平台复验（2026-12-04）
+
+- Windows 的 `ConnectEx` 与 `WSASendTo` 现在把目的地址保存在各自的异步上下文中，不再引用已经离开作用域的栈上 `sockaddr`；同时补查 IPv4/IPv6 `bind` 与地址转换错误。普通 TCP 建连池也曾触发 `ConnectEx 10049`，并非 vpws 独有故障。`finishConnect` 使用 `SO_UPDATE_CONNECT_CONTEXT`，`shutdownOutput` 使用 `SD_SEND`。
+- `WindowsNetworkFD` 在接收环读空且已收到 FIN 时保留下一次 readable，使最终 `read()` 返回 `-1`。这修复了完整 echo 后等待 EOF 超时的问题。QUIC raw stream、H3 和 DATAGRAM 仅在实际接受数据或提交 FIN 时请求额外发包，服务端消费可写流通知，消除了空写驱动的额外 flush。
+- quiche 虚拟流、混合委托 FD 和 listener 的直接关闭路径都会注销 selector。Nexus 在连接终止后重新计算五秒重连周期，`close()` 取消并清空 timer，避免了关闭后的重复事件忙循环和提前重连。
+- H3 的堆 `ByteBuffer` 大于 65535 字节的临时直接缓冲区时，现在仅当本次分片覆盖原缓冲区的全部剩余数据才传递 FIN。旧实现会让 quiche 在第一个临时分片后结束整个本地流，后续写入得到 `FrameUnexpected(-9)`。内存流控用例已扩展为客户端请求和服务端 256 KiB 响应都发生部分写入，并校验双向内容、FIN 和队列归零。官方服务端用例的临时目录清理先关闭目录遍历句柄，并对 Windows 文件锁做五秒有界等待，耗尽后仍抛出原异常。
+- 针对 Linux native-image 中间歇出现的随机 QUIC 地址和流状态异常，审计发现临时直接 `ByteBuffer` 可能在 PNI 原生调用期间提前变为不可达。`QuicConfig`、`QuicConnection`（含 `H3Support`）和 `QuicEndpoint` 对传给 quiche 的 ALPN、CID、地址、收发包、流及 DATAGRAM/H3 数据缓冲区增加 `Reference.reachabilityFence`，保证其至少存活到调用结束。包含全部修改类及内部类的 POSIX/JDK 对照连续 **4 轮**、POSIX native-image 连续 **64 轮**均通过真实 H3 与三个独立对端，未再出现随机地址或请求状态错误。移除跟踪后的最终 native-image 又连续 **16 轮**通过相同真实负载；临时地址与 Rust 跟踪已从交付源码移除。
+
+| 环境 | 最终结果 |
+| --- | --- |
+| Windows IOCP 与 JDK FD | `TestQuicheHttp3` 均为 **9/9、0 跳过**，包含官方 client/server 和 Extended CONNECT-UDP；`TestQuicheTransport` 均为 **10/10**，`TestQuicheWebSocks` 均为 **3/3**。IOCP 的 `TestProtocols` 为 **8/8**。 |
+| Windows JDK 关闭路径对照 | `TestQuicheNexus` 与 `TestQuichePoc` 均通过。 |
+| WSL POSIX，普通 JDK 22 | `TestQuicheHttp3` **9/9**、`TestQuicheTransport` **10/10**、`TestQuicheWebSocks` **3/3**、`TestQuicheNexus`、`TestQuichePoc` 与 `TestProtocols` **8/8** 均通过，独立 H3 对端无跳过。 |
+| Windows 发行物 | 修复后的标准 `make jlink` 已从 clean 通过；jar 与 jlink 内副本哈希相同，所需三个 DLL 与原生构建逐字节一致，CRC、无 MsQuic 条目和 `vproxy.bat version` 检查通过。最终 jar 还在空 `java.library.path` 下通过普通 TCP（移除 quiche 条目）、JDK 与 IOCP 的真实 H3 及三个独立对端冒烟，DLL 的 `dumpbin /dependents` 无 MsQuic 依赖。 |
+| Windows native-image | 标准 `make image` 和正式 `vproxy.exe version` 通过。使用同一 Graal jar 构建的独立 `ArtifactSmoke` 在 IOCP 下通过真实 H3、官方 client/server 和 Extended CONNECT-UDP；三个 DLL 均从包内资源实际加载。验收入口与正式 `Main.beforeStart()` 一致，先加载 `pni` 再调用 PNI 的 `GraalUtils.init()`，避免 `PNIRef` 在 native-image 中错误回退到运行期 upcall stub。移除 vpquiche 后的 native-image 普通 TCP 冒烟也已实际构建并运行通过。 |
+| Linux 发行物 | 修复后的标准 `make jlink` 已从 clean 通过，jar、jlink 内副本和验收副本的 SHA-256 一致，`vproxy version` 通过。最终 jar 在空 `java.library.path` 下通过移除 vpquiche 后的普通 TCP、JDK 与 POSIX 的真实 H3 及三个独立对端冒烟；模块路径也通过真实 H3。jar CRC、所需原生库、quiche/BoringSSL 许可证、无 MsQuic 条目及 `ldd`/动态符号检查通过。 |
+
+quiche 子模块仍固定为 `7ccccc7b7f4bd4ec6bc70219fdbe491024f5cb0b`，所有临时 C/Rust/Java 地址跟踪均已移除，最终发行库不含这些诊断标记。Linux 标准 `make image`、正式 `vproxy version`、最终 native-image 的真实 H3/独立对端及无 quiche 普通 TCP 均通过。macOS 普通 JDK 22 + quiche 验证已完成，未运行 jlink/native-image；Docker 暂缓，旧 MsQuic 性能测试与对比取消。
+
+### Code Review 问题清单与修复跟踪（2026-12-04）
+
+对 `c7ce2f6e..4915deff` 全部提交进行全量代码审查后，整理出以下已核实问题并按优先级逐项修复：
+
+#### P0（数据丢失 / 死锁 / 内存安全 UB）
+
+- [x] **R1：`QuicheSocketFD` 待写缓冲使用非环形 `SimpleByteArrayChannel` 且忽略 `write()` 返回值**（`QuicheSocketFD.java`）：改为 `ArrayDeque<ByteBuffer>` 有界队列缓冲并严格按实际入队/排空字节维护 `pendingWritingBytes`，避免背压下超过 1 MiB 时静默丢尾与流卡死。已补 `TestQuicheTransport.nativeVirtualFDRegressions`（16 KiB 流窗下持续写入 1.5 MiB）。
+- [x] **R2：`QuicheSocketFD.doRead()` 部分读后清空 `readReady` 且将 `QUICHE_ERR_DONE (-1)` 抛为异常**（`QuicheSocketFD.java`、`vpquiche.c/h`、`Quiche.java`、`QuicConnection.java`）：暴露 `vpquiche_conn_stream_readable` 并重新生成 PNI 绑定；`doRead()` 遇 `QUICHE_ERR_DONE` 返回 `0`，部分读后按 `connection.isStreamReadable(streamId)` 保持精确可读状态。已补 4 KiB 部分读回归用例。
+- [x] **R3：`QuicheServerSocketFD` 对已关闭的对端流缺少去重与 `STOP_SENDING`**（`QuicheServerSocketFD.java`、`QuicheSocketFD.java`）：优雅关闭对未 EOF 流发送 `Shutdown.READ`（`STOP_SENDING`），并维护 `closedRemoteStreams` 防止在途帧将已关闭流复活为重复 `accept`；同时在 `acceptListener.accept(stream)` 前先 `markReadable()`。已补回归用例。
+- [x] **R4：`vpquiche.c` 多处向 Rust FFI / C `memcpy` 传入可能为 `NULL` 的指针**（`vpquiche.c`）：收紧 `vpquiche_buffer`（`buffer != NULL || (off == 0 && len == 0)`），新增 `vpquiche_output` fallback 缓冲避免 `cap == 0` 向 Rust 传 `NULL`；补齐 `vpquiche_make_address`、`vpquiche_connect`、`vpquiche_accept`（`odcid_len == 0 ? NULL : odcid`）、`vpquiche_connection_id_iter_next`（`len > 0` 才 `memcpy`）、`vpquiche_h3_unpack_headers`（`count == 0` 要求 `len == 0` 并传 `&empty_header`）及所有 `config`/`conn`/`h3_config` 入口判空。已在 `vpquiche-probe.c` 增加空指针与零长缓冲断言。
+- [x] **R5：`ConfigProcessor.close()` 与 `getQuicheFDs()` 锁序死锁并泄漏原生资源**（`ConfigProcessor.java`）：锁内仅标记 `closed = true` 并摘除 `quicFDs` 表项，锁外再向未关闭的 event loop 调度并等待 `fds.close()`。已补 `TestQuicheWebSocks.configProcessorCloseDoesNotDeadlockWithWorker`。
+- [x] **R6：`AESelector.wakeup()` 与 `close()` 竞态导致 `bufferForPipeFD` UAF 及向已关闭/复用 fd 写入**（`AESelector.java`、`SelectorEventLoop.java`）：拆分 `readPipeBuffer` 与 `writePipeBuffer`，引入 `pipeWriteLock` 保护 `wakeup()` 与 `close()` 生命周期；`SelectorEventLoop.close()` 改为先置 `closing` 并 `wakeup()`，由 `loop()` 退出 `onePoll()` 后再关闭 `selector`（`AESelector.select()` 保持完全无锁）。
+
+#### P1（协议正确性 / 性能 / 重入 / 构建与测试有效性）
+
+- [x] **R7：`QuicEndpoint` 与 `QuicConnection` 热路径每包分配 off-heap `DirectByteBuffer`、`O(N)` 扫描与超限静默丢密文包**（`QuicEndpoint.java`、`QuicConnection.java`）：端点复用 `sendScratch` 直接发送快路径，仅在阻塞或 pacing 时按实际包长拷贝入队；`flushPending` 直接接收 `ConnectionEntry` 消除 `O(N)` 扫描；发送前检查待发字节上限不再生成后静默丢弃密文包；连接复用 16 字节 `recvFromAddress`/`recvToAddress`。
+- [x] **R8：`H3Session.flushWrites()` 单一全局队列造成 HTTP/3 跨流队头阻塞**（`H3Session.java`）：拆分为 `pendingRequests` + 每流独立 `request.writes` 队列 + `writableRequests` 轮转调度，单流受流控阻塞不影响同连接其他并发流。已补 `TestQuicheHttp3.nativeNoCrossStreamHolBlocking`。
+- [x] **R9：`NexusPeer.terminate()` 丢弃 `CONNECTION_CLOSE`、覆盖关闭原因并重入关闭 `QuicEndpoint`；`QuicEndpoint.readable()` 循环未复查 `closed`**（`NexusPeer.java`、`QuicEndpoint.java`）：`readable()` 循环内复查 `!closed`；新增 `QuicEndpoint.flushNow()`；`NexusPeer.terminate()` 先 `initiateClose(0, reason)` 保留真实原因并刷出 `CONNECTION_CLOSE`，主动关闭时同步 `flushNow()+close()`，来自 `onClosed` 回调时经 `nextTick` 延迟关闭 endpoint 避免重入。
+- [x] **R10：`QuicheFDs.close()` 先清空 listener 再关 endpoint，未通知活跃流与挂起连接**（`QuicheFDs.java`）：关闭 `transport.endpoint` 前显式遍历 `transport.connections` 调用 `streamServer.closed()`。已补 `nativeVirtualFDRegressions` 回归断言。
+- [x] **R11：`QuicConnection` 补全剩余临时 DirectBuffer 的 `reachabilityFence`、修复堆缓冲接收 DATAGRAM 越界与 `isEstablished()` 漏 owner 校验**（`QuicConnection.java`、`QuicEndpoint.java`）：补齐 `send`、`copySourceIds`、`applicationProtocol`、`peerCertificate`、`H3Support.copyHeaders`/`takePriority` 与 `QuicEndpoint.receive` 的 `reachabilityFence`；`receiveDatagramInternal` 按 `readScratch.capacity()` 截断校验；`isEstablished()` 补 owner 线程校验。已补 >64 KiB 堆缓冲 DATAGRAM 回归用例。
+- [x] **R12：`TestQuicheNexus` 错 CA 双向认证用例实际未测到服务端拒收不可信客户端证书**（`TestQuicheNexus.java`）：不可信客户端改用独立 CA 签发的 `/ssl/quic-server.crt` 与 `/ssl/quic-server.key` 且信任服务端 `ec.crt`，真正覆盖服务端 mTLS 拒绝路径。
+- [x] **R13：构建与 Docker 测试脚本缺陷**（`Makefile`、`misc/run-tests-in-docker.sh`）：修复 macOS `LINUX_ARCH` 惰性求值、`IS_WIN` 兼容 `MSYS`、`QUICHE_LICENSE_TARGET` 遵循 `QUICHE_TARGET`、macOS/Windows `jar-with-lib*` 去除重复 `jar`/`clean-jar` 误删许可证与已打包 `.so`；`run-tests-in-docker.sh` 改用 `cp -a /vproxy-2/. /vproxy/` 并使用 `rustc +"$rust_version"`。
+- [x] **R14：`QuicPoc` 逻辑缺陷**（`QuicPoc.java`）：修复回调顺序与零读处理、从客户端流与服务端流读取响应、`nextTick` 延迟关闭 endpoint 及异常路径资源释放。
+
+#### P2（边界条件、兼容性与可维护性）
+
+- [x] **R15：`SelectorEventLoop.doHandling()` 在 `connected()` 后未检查 `isOpen()` / `isRegistered()` 即进入 `readable()`**（`SelectorEventLoop.java`）：在 `connected()` 与 `readable()` 后均复查 `!selector.isOpen() || !channel.isOpen() || !selector.isRegistered(channel)`。已补 `TestConnectionReadBackpressure.removedChannelInConnectedSkipsSameRoundReadable`。
+- [x] **R16：`vpquiche_h3_event_headers_has_more_frames` / `_copy_headers` 未先验证事件类型为 `HEADERS`**（`vpquiche.c`、`Quiche.java`）：两函数增加 `QUICHE_H3_EVENT_HEADERS` 类型检查；`Quiche.java` `poll` 改用局部 `quiche_h3_event *ev = NULL` 消除 strict-aliasing 强转并重新生成普通与 Graal PNI 绑定。
+- [x] **R17：`make-vpquiche.sh` Linux 隐藏 BoringSSL 静态符号与 macOS 增加 `-install_name @rpath/libvpquiche.dylib`**（`make-vpquiche.sh`）：Linux 链接参数增加 `-Wl,--exclude-libs,ALL`，Darwin 增加 `-install_name @rpath/libvpquiche.dylib`。
+- [x] **R18：`QuicheFDs` 构造时机 owner 捕获、`connectOnLoop` 关闭通知、`QuicheListenerServerSocketFD` / `QuicGateway` `onEstablished()` 补调 `streamServer.progress()`、以及 `QuicheServerSocketFD.progress()` 跳过已关闭的挂起委托 FD**（`QuicheFDs.java`、`QuicheListenerServerSocketFD.java`、`QuicheServerSocketFD.java`、`QuicGateway.java`、`TestQuichePoc.java`）：同步补齐 `QuicGateway` `volatile endpoint`、`securityGroup` 校验、`stop()` 10 秒有界等待与 `TestQuichePoc` `finally` 停止 gateway。
+- [x] **R19：`WebSocks` / `ProxyNexus` 异常路径资源清理、路径 `~/` 展开与空串校验、通配绑定清理与客户端限制**（`WebSocksQuicHelper.java`、`WebSocksProxyAgent.java`、`WebSocksProxyServer.java`、`ProxyNexus.java`、`NexusPeer.java`、`QuicEndpoint.java`）：按 `QuicNetworkTestSupport.runWildcardBindRollback` 契约保留通配绑定的原子回滚并修复 `closeDatagram == false` 时内部新建 socket 的回滚清理，禁止客户端在通配地址上 `connect()`；补齐各入口原生支持预检、`QuicConfig`/临时证书/ELG 异常清理、`Utils.filename(...)` 展开、空串校验与 `NexusPeer.java:243` 日志拼写修复。
+- [x] **R20：兼容与平台小项**（`AnnotationKeys.java`、`Annotations.java`、`EventLoopGroup.java`、`EventLoopGroupHolder.java`、`ConnectionOpts.java`、`ConnectableConnection.java`、`io_vproxy_vfd_windows_GeneralWindows.c`、`IOCPUtils.java`、`WindowsNative.java`、`WindowsDatagramFD.java`、`TestQuicheNexus.java`）：直接删除 `EventLoopGroup_UseMsQuic` 注解常量及相关拦截分支；`DefaultConnectionOpts` 拦截 `setFDs`/`setServerName` 且 `ConnectableConnection.wrap()` 透传 `serverName`；Windows `GetAcceptEx()`/`GetConnectEx()` 判 `INVALID_SOCKET` 并 `closesocket`、`IOCPUtils` 统一无符号 32 位 NTSTATUS 掩码、`WindowsNative.wsaSendTo` 设 `env->return_` 且同步失败释放 `VIOContext`；`TestQuicheNexus` 重连计时起点前移至 `server.shutdown()` 之前。
+
+#### 修复后测试复验记录（2026-12-04）
+
+- **PNI 绑定与 Linux 原生库重建（WSL Ubuntu，JDK 22.0.2）**：
+  - `./gradlew --no-daemon :pni-template:pniGenerate :pni-template:pniGenerateGraal`：通过。
+  - `make-vpquiche.sh`、`make-general.sh`：通过。`nm -D --defined-only base/src/main/c/libvpquiche.so` 仅导出 **127** 个动态符号，全部为 `vpquiche_*`，**0** 个 `SSL_*` 符号泄漏（验证 R17）。
+  - `make-vpquiche-probe.sh`（含新增空指针与零长缓冲用例）：通过（`vpquiche ABI 1, quiche 0.30.1: ... OK`，验证 R4/R16）。
+- **WSL POSIX 模式（`-Dvfd=posix -Dvproxy.test.quiche.required=true`）**：
+  - `TestConnectionReadBackpressure`：**11/11 通过**（含 `removedChannelInConnectedSkipsSameRoundReadable`）。
+  - `TestProtocols`：**8/8 通过**。
+  - `TestQuicheTransport`：**11/11 通过**（含 `nativeVirtualFDRegressions` 与 `nativePerformance`；R7 修复后 `single-stream-2MiB` 的 `direct-buffer-delta` 由约 218 MiB 降至约 **134 KiB**，`four-streams-2MiB-each` 约 **521 KiB**）。
+  - `TestQuicheHttp3`（内部 7 项，含 `nativeNoCrossStreamHolBlocking`）：**7/7 通过**；其余 3 项外部对端用例（`nativeOfficialClient`、`nativeOfficialServer`、`nativeExtendedConnectDatagram`）因当前 WSL 环境未安装 `cmake` 无法编译 `quiche_apps`，本次未重跑。
+  - `TestQuicheWebSocks`：**4/4 通过**（含 `configProcessorCloseDoesNotDeadlockWithWorker`）。
+  - `TestQuicheNexus`：**1/1 通过**（含修复后的 mTLS 错 CA 拒绝校验）。
+  - `TestQuichePoc`：**1/1 通过**。
+- **WSL JDK FD 模式（`-Dvproxy.test.quiche.required=true`）**：
+  - `TestQuicheTransport` **11/11**、`TestQuicheWebSocks` **4/4**、`TestQuicheNexus` **1/1**、`TestQuichePoc` **1/1** 全部通过。
+- **Windows 本机 JDK 22（非原生 DLL 路径）**：
+  - `TestConnectionReadBackpressure`：**11/11 通过**；`TestProtocols`：**8/8 通过**。当前 Windows 宿主机未在 PATH 安装 `gcc`/`cmake`，未重编 Windows 原生 DLL（`vfdwindows.dll` / `vpquiche.dll`）。
+
+### 调整后跨平台全量复验（2026-12-04）
+
+- 本轮在 `origin/quiche` 最终代码上继续修复并复验：`77230f28` 修复干净检出中的 shell 入口；`9a1d5c7c` 修复事件循环关闭时 QUIC endpoint 的 socket 清理；`6a25e621` 将健康检查状态切换改为有界等待；`3ea1ef0a` 在 QUIC POC 写流前完成异步连接；`3376a33c` 等待 HTTP/2 测试服务监听完成并传播客户端错误；`5112548c` 对非阻塞 `accept` 使用五秒有界等待。
+- **macOS 普通 JDK 22 + quiche**：标准 `:test:runTest` 从 clean 实际通过。CI 为 **25 项、24 通过、1 跳过、0 失败**；Suite 为 **566 项、564 通过、2 跳过、0 失败**。原有跳过为 `channelAndStateAndStatistics`、`TestSSL.requestSite` 和 `TestHttpClient.simpleClient`。JDK FD 的 Transport **12/12**、H3 **10/10**、WebSocks **4/4**、Nexus **1/1**、POC **1/1** 均通过；H3 包含官方 client/server 和 Extended CONNECT-UDP。修复后的 Panama 连续两次 **37/37** 通过。按约定未运行 jlink/native-image。
+- **WSL POSIX**：标准 `:test:runTest` 实际完成，CI 为 **25 项、24 通过、1 跳过、0 失败**；Suite 为 **566 项、561 通过、3 失败、2 跳过**。quiche Transport **12/12**、H3 **10/10**、WebSocks **4/4**、Nexus **1/1**、POC **1/1** 均通过，HTTP/2 监听竞态未再出现。两个 `TestConnectClient` 用例期望连接超时，但当前网络对 `1.1.1.1:22222` 直接返回 `ConnectException: Connection refused`；`TestAutoProxy.downloadAndParseGfwList` 在 JDK HTTPS 下载外部 gfwlist 时同样连接被拒绝。未修改断言掩盖这些网络差异。
+- WSL `:test:runPanamaTest` 为 **37 项、36 通过、1 失败**：TAP 本轮通过，`setIpTransparent` 因当前用户没有权限返回 `Operation not permitted`。
+- **真实 QUIC 示例**：WSL 与 macOS 均在高位端口 14443 启动 `QuicGatewayPoc`，经真实 QUIC 流访问 TCP 回显后端；客户端收到完整 `hello world`，后端记录 `ECHO_OK 11`，结束后无残留示例进程。
+- **Windows 原生组件**：已使用 JDK 22.0.2、Rust 1.88.0、MSVC target 和本地 `libclang` 重建 quiche、PNI、H3 对端、`vpquiche.dll`、`pni.dll`、`vfdwindows.dll`。C 探针实际通过 ABI 1、quiche 0.30.1、IPv4/IPv6 握手、流半关闭、DATAGRAM 和 HTTP/3。
+- Windows IOCP 的 `nativeVirtualFDRegressions` 暴露了连接级流控忙循环：quiche 帧日志显示客户端不断重复 `DATA_BLOCKED limit=99385`，服务端持续 ACK，20 秒内可产生约九万个数据报。`QuicheServerSocketFD.progress()` 现在只刷新 quiche 明确报告的 writable 流，不再对所有流无条件重试 `stream_send`；部分写仍按 quiche 的 writable 语义继续。修复后 Windows IOCP Transport **12/12**、H3 **10/10** 通过，临时帧日志与计数诊断均已移除。
+
+### 最终回归补充（2026-12-04）
+
+- `SelectorEventLoop.remove()` 在取消挂起注册时也会执行 `removed` 回调，避免连接残留 event loop 导致 WebSocks 重连时报 `already registered to a event loop`。真实 loopback 回归使用与 JDK socket 匹配的 JDK selector，避免 macOS 混用原生 POSIX selector 和 JDK FD。
+- CI 夹具在不支持 `SO_REUSEPORT` 的平台只创建一个 acceptor，兼容 Windows 临时路径和连接拒绝异常文本，并完整保留带空格的 `down-reason`。Windows JDK FD 的完整 `runTest` 在 `d80d4448` 上通过：CI **25 项、24 通过、1 跳过、0 失败**；Suite **567 项、555 通过、12 跳过、0 失败**。十二个 Suite 跳过包括既有的 `TestSSL.requestSite`、`TestHttpClient.simpleClient` 和十个 Windows 平台跳过的 `TestGatewayReadiness` 用例。
+- 最新代码上的 Windows IOCP 专项再次完成：Transport **12/12**、H3 **10/10**、WebSocks **4/4**、Nexus **1/1**、POC **1/1**，H3 包含官方 client/server 和 Extended CONNECT-UDP，无跳过。
+- Nexus 测试在释放客户端 UDP 端口时采用五秒有界重绑等待，持续占用仍会失败。修复后 WSL JDK FD、Windows IOCP 和 macOS 的 Nexus 均通过；WSL 的 JDK FD POC 也通过。
+- macOS LibreSSL 3.3.6 不支持测试原先动态生成 Ed25519 证书的 OpenSSL 命令。`unsupportedPkcs8AlgorithmIsRejected` 改用固定、公开的测试专用 Ed25519 证书及 PKCS#8 密钥，不跳过断言，也不依赖宿主 OpenSSL 是否支持 Ed25519；Windows 和 macOS 的该用例均已通过。
+- WSL 在 `6e1a0313` 的完整 `runTest` 中，CI 为 **25 项、24 通过、1 跳过、0 失败**，Suite 为 **567 项、564 通过、2 跳过、1 失败**。唯一失败 `TestHealthCheck.dns` 的日志显示 `8.8.8.8` 未响应而 `8.8.4.4` 正常，未通过修改断言掩盖外部 DNS 差异。WSL Panama 为 **37 项、36 通过、1 失败**，`setIpTransparent` 因普通用户权限返回 `Operation not permitted`；TAP 通过。
+- Windows JDK FD、WSL POSIX 和 macOS POSIX 的真实 QUIC 示例均已收到 `hello world`，TCP 回显后端记录 `ECHO_OK 11`，客户端 Gradle 构建正常结束，示例进程无残留。macOS 仍只验收普通 JDK 22 + quiche，不运行 jlink/native-image；旧 MsQuic 性能测试和对比保持取消。
+- WSL 的 wildcard 用例还发现 Docker 网桥 `172.17.0.1` 的本机 UDP 通信会被 WSL 改写为 `10.255.255.254`。独立 Python UDP 实验复现了同样的源地址转换，因此不是 quiche 回包源错误。测试现在用独立 UDP 观测值提供 NAT 后的预期源 IP，保留端口、目的地址、流数据和 FIN 断言，并规范化 Windows JDK socket 返回的 IPv4-mapped IPv6 地址。WSL POSIX/JDK FD、Windows IOCP 与 macOS JDK/POSIX 的该用例均通过。标准 `misc/quiche/Dockerfile` 测试镜像也已在本轮重试中成功构建，不再受此前 apt 外网故障阻断。
+- WSL 在 `f93e6b2a` 的完整 `runTest` 中，CI **25 项、24 通过、1 跳过、0 失败**；Suite **567 项、563 通过、2 跳过、2 失败**，失败为上述公共 DNS 健康检查和 wildcard 地址转换。wildcard 在 `39b6bccf` 修复并完成 POSIX/JDK FD 专项复验。
+- macOS 在 `f93e6b2a` 的完整 `runTest` 中，CI **25 项、24 通过、1 跳过、0 失败**；Suite **567 项、564 通过、2 跳过、1 失败**。唯一失败仍为公共 DNS 健康检查；日志中 `8.8.4.4` 正常成为 UP，而另一节点的响应延迟/丢包导致三秒断言只观察到一次成功。原样单测也失败，未修改该断言。`39b6bccf` 的 JDK/POSIX wildcard 专项均通过。
+- Windows 在 `39b6bccf` 的完整 `runTest` 中，CI **25 项、24 通过、1 跳过、0 失败**；Suite **567 项、554 通过、12 跳过、1 失败**。唯一失败同样是公共 DNS 健康检查，本轮两个外部 DNS 均未及时满足健康阈值；所有 quiche 用例通过，未修改该外部网络断言。
+- **Docker**：`misc/quiche/Dockerfile` 成功构建 `vproxyio/test-quiche:1.88.0`。在 privileged、host-network 的持久容器中依次执行 `make clean quiche-probe vfdposix`、`misc/quiche/build-h3-interop.sh`、`runCI`、`runSuite` 和 `runPanamaTest`。C 探针通过 ABI 1、quiche 0.30.1、IPv4/IPv6、流半关闭、DATAGRAM 和 HTTP/3。CI **25 项、24 通过、1 跳过、0 失败**；Suite **567 项、563 通过、2 跳过、2 失败**；Panama **37/37 通过**。quiche wildcard、官方 H3 client/server、Extended CONNECT-UDP 和 Nexus 均通过。这里记录的是上述实际构建与测试目标，不把外层 `make dockertest` 包装器记为已通过。
+- Docker Suite 的两个失败为公共 DNS 健康检查及 `TestCertKey.builtinCaWithJdkTrustStore`。后者的镜像 JDK 信任库只有 **112** 个根证书且不含 `emSign ECC Root CA - G3`，Windows、WSL 和 macOS 的 JDK 信任库均含该根，因此固定公共 CA 链在镜像中无法通过 PKIX 校验。未为消除失败而替换信任库、跳过用例或放宽断言。
+- `ed11f9f5` 调整了 `TestPanamaGeneralPosix.setIpTransparent`：非 Linux 平台直接按 JUnit assumption 跳过；Linux 下仅当错误文本包含 `Operation not permitted` 时抛出 `AssumptionViolatedException`，其他异常仍使测试失败。WSL 和 macOS 均为 **37 项、36 通过、1 跳过、0 失败**，且跳过项确为 `setIpTransparent`；privileged Docker 中该项实际 `PASSED`，Panama **37/37 通过、0 跳过**。Docker 复验在容器内重新编译 `libpni`/`libvfdposix`，没有混用 WSL 编译的需要 GLIBC 2.38 的动态库。
