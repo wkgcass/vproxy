@@ -1,19 +1,12 @@
 package io.vproxy.vproxyx;
 
 import io.vproxy.base.component.elgroup.EventLoopGroup;
-import io.vproxy.base.util.AnnotationKeys;
-import io.vproxy.base.util.Annotations;
+import io.vproxy.base.quic.QuicConfig;
+import io.vproxy.base.quic.QuicEndpoint;
+import io.vproxy.base.selector.wrap.quic.QuicheFDs;
 import io.vproxy.base.util.Logger;
 import io.vproxy.base.util.Utils;
-import io.vproxy.msquic.MsQuicUpcall;
-import io.vproxy.msquic.MsQuicUtils;
-import io.vproxy.msquic.QuicCertificateFile;
-import io.vproxy.msquic.callback.ListenerCallback;
-import io.vproxy.msquic.callback.ListenerCallbackList;
-import io.vproxy.msquic.wrap.Configuration;
-import io.vproxy.msquic.wrap.Listener;
-import io.vproxy.pni.Allocator;
-import io.vproxy.pni.array.IntArray;
+import io.vproxy.vfd.FDProvider;
 import io.vproxy.vfd.IPPort;
 import io.vproxy.vproxyx.nexus.*;
 import io.vproxy.vproxyx.nexus.entity.PeerAddressInfo;
@@ -21,10 +14,8 @@ import io.vproxy.vproxyx.nexus.entity.PeerAddressInfo;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-
-import static io.vproxy.msquic.MsQuicConsts.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 public class ProxyNexus {
     private static final String HELP_STR = """
@@ -168,97 +159,92 @@ public class ProxyNexus {
             throw new IllegalArgumentException("`cacert=` is not specified");
         cacertPath = Utils.filename(cacertPath);
 
-        var tmpAllocator = Allocator.ofConfined();
-        var retCode = new IntArray(tmpAllocator, 1);
+        if (!QuicConfig.isNativeSupported()) {
+            throw new IllegalStateException("quiche is not supported: the vpquiche native library is unavailable");
+        }
 
-        var elg = new EventLoopGroup("worker-elg", new Annotations(Map.of(
-            AnnotationKeys.EventLoopGroup_UseMsQuic.name, "true"
-        )));
-        var reg = elg.getMsquicRegistration();
+        var elg = new EventLoopGroup("worker-elg");
+        elg.add("worker");
         var loop = elg.list().getFirst();
 
-        var alpnBuffers = MsQuicUtils.newAlpnBuffers(List.of(NexusContext.ALPN), tmpAllocator);
-        var quicSettings = MsQuicUtils.newSettings(NexusContext.GENERAL_TIMEOUT, tmpAllocator);
-        Configuration clientConf = null;
-        Configuration serverConf = null;
-        for (int i = 0; i < 2; ++i) {
-            var clientConfAllocator = Allocator.ofUnsafe();
-            var confQ = reg.opts.registrationQ.openConfiguration(alpnBuffers, 1,
-                quicSettings, null, retCode, clientConfAllocator);
-            if (retCode.get(0) != 0) {
-                throw new IllegalArgumentException("unable to open quic configuration, error code: " + retCode.get(0));
+        var defaults = QuicConfig.DEFAULT_TRANSPORT_LIMITS;
+        final var certificateFile = certificatePath;
+        final var privateKeyFile = privateKeyPath;
+        final var caCertificateFile = cacertPath;
+        final var node = nodeName;
+        final var listenPort = serverPort;
+        final var debugEnabled = debug;
+        var limits = new QuicConfig.TransportLimits(
+            NexusContext.GENERAL_TIMEOUT,
+            defaults.maxData(),
+            defaults.maxStreamDataBidiLocal(),
+            defaults.maxStreamDataBidiRemote(),
+            defaults.maxStreamDataUni(),
+            32767,
+            defaults.maxStreamsUni(),
+            defaults.maxReceiveUdpPayloadSize(),
+            defaults.maxSendUdpPayloadSize(),
+            defaults.maxConnectionWindow(),
+            defaults.maxStreamWindow(),
+            defaults.activeConnectionIdLimit()
+        );
+        QuicheFDs.ConfigFactory configFactory = () -> {
+            var config = new QuicConfig(limits);
+            try {
+                return config
+                    .setApplicationProtocols(java.util.List.of(NexusContext.ALPN))
+                    .setVerifyPeer(true)
+                    .loadCertificateChain(certificateFile)
+                    .loadPrivateKey(privateKeyFile)
+                    .loadVerifyLocations(caCertificateFile);
+            } catch (Throwable t) {
+                config.close();
+                throw t;
             }
-            var conf = new Configuration(new Configuration.Options(reg, confQ, clientConfAllocator));
-            if (i == 0) {
-                clientConf = conf;
-            } else {
-                serverConf = conf;
-            }
-        }
-        if (serverPort > 0) {
-            var credential = MsQuicUtils.newServerCredential(certificatePath, privateKeyPath, tmpAllocator);
-            credential.setFlags(credential.getFlags()
-                                | QUIC_CREDENTIAL_FLAG_REQUIRE_CLIENT_AUTHENTICATION
-                                | QUIC_CREDENTIAL_FLAG_SET_CA_CERTIFICATE_FILE
-                                | QUIC_CREDENTIAL_FLAG_USE_TLS_BUILTIN_CERTIFICATE_VALIDATION);
-            credential.setCaCertificateFile(cacertPath, tmpAllocator);
-            int err = serverConf.opts.configurationQ.loadCredential(credential);
-            if (err != 0) {
-                throw new IllegalArgumentException("unable to load credential, error code: " + err);
-            }
-        } else {
-            serverConf.close();
-            serverConf = null;
-        }
-        if (!connect.isEmpty()) {
-            var credential = MsQuicUtils.newClientCredential(false, cacertPath, tmpAllocator);
-            credential.setType(QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE);
-            credential.setFlags(credential.getFlags() | QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE);
-            var cf = new QuicCertificateFile(tmpAllocator);
-            cf.setCertificateFile(certificatePath, tmpAllocator);
-            cf.setPrivateKeyFile(privateKeyPath, tmpAllocator);
-            credential.getCertificate().setCertificateFile(cf);
-            int err = clientConf.opts.configurationQ.loadCredential(credential);
-            if (err != 0) {
-                throw new IllegalArgumentException("unable to load credential, error code: " + err);
-            }
-        } else {
-            clientConf.close();
-            clientConf = null;
-        }
+        };
 
         var nexus = new Nexus();
-        var resources = new ResHolder();
-        var nctx = new NexusContext(nodeName, nexus, resources, loop, reg, clientConf, serverConf, debug);
-
         var self = new NexusNode(nodeName, null);
         nexus.setSelfNode(self);
+        var resources = new ResHolder();
+        var startup = new CompletableFuture<NexusContext>();
+        loop.getSelectorEventLoop().runOnLoop(() -> {
+            try {
+                QuicEndpoint serverEndpoint = null;
+                if (listenPort > 0) {
+                    var config = configFactory.create();
+                    try {
+                        serverEndpoint = QuicEndpoint.bind(loop.getSelectorEventLoop(), FDProvider.get().getProvided(),
+                            new IPPort("0.0.0.0", listenPort), config, true);
+                    } catch (Throwable t) {
+                        config.close();
+                        throw t;
+                    }
+                }
+                var nctx = new NexusContext(node, nexus, resources, loop, configFactory, serverEndpoint, debugEnabled);
+                if (serverEndpoint != null) {
+                    serverEndpoint.setConnectionListener(new NexusQuicListenerCallback(nctx));
+                }
+                startup.complete(nctx);
+            } catch (Throwable t) {
+                startup.completeExceptionally(t);
+            }
+        });
+        NexusContext nctx;
+        try {
+            nctx = startup.get(10, TimeUnit.SECONDS);
+        } catch (Throwable t) {
+            elg.close();
+            throw t;
+        }
+
         for (var target : connect) {
             var peer = NexusPeer.create(nctx, target);
             peer.start();
         }
-
-        if (serverPort > 0) {
-            var listenerAllocator = Allocator.ofUnsafe();
-            ListenerCallback cb = new NexusQuicListenerCallback(nctx);
-            if (debug) {
-                cb = ListenerCallbackList.withLog(cb);
-            }
-            var lsn = new Listener(new Listener.Options(reg, listenerAllocator, cb,
-                ref -> reg.opts.registrationQ.openListener(
-                    MsQuicUpcall.listenerCallback, ref.MEMORY, retCode, listenerAllocator
-                )));
-            if (retCode.get(0) != 0) {
-                throw new Exception("failed to create quic listener, error code: " + retCode.get(0));
-            }
-            var err = lsn.start(new IPPort("0.0.0.0", serverPort), NexusContext.ALPN);
-            if (err != 0) {
-                throw new Exception("failed to start quic listener, error code: " + err);
-            }
+        if (nctx.serverEndpoint != null) {
             Logger.alert("quic server listens on port " + serverPort);
         }
-
-        tmpAllocator.close();
 
         var adminServer = new AdminServer(nctx, adminPort);
         adminServer.start();

@@ -1,15 +1,11 @@
 package io.vproxy.vproxyx.websocks;
 
 import io.vproxy.base.component.elgroup.EventLoopGroup;
-import io.vproxy.base.selector.wrap.quic.QuicFDs;
-import io.vproxy.base.util.Logger;
-import io.vproxy.msquic.MsQuicUtils;
-import io.vproxy.msquic.QuicCredentialConfig;
-import io.vproxy.msquic.wrap.Configuration;
-import io.vproxy.pni.Allocator;
-import io.vproxy.pni.PooledAllocator;
-import io.vproxy.pni.array.IntArray;
-import io.vproxy.vfd.FDs;
+import io.vproxy.base.quic.QuicConfig;
+import io.vproxy.base.selector.SelectorEventLoop;
+import io.vproxy.base.selector.wrap.quic.QuicheFDs;
+import io.vproxy.base.util.Utils;
+import io.vproxy.vfd.FDProvider;
 
 import java.io.IOException;
 import java.util.List;
@@ -18,52 +14,53 @@ public class WebSocksQuicHelper {
     private WebSocksQuicHelper() {
     }
 
-    private static FDs initQuicGeneral(EventLoopGroup loop,
-                                       ConfigLoader clientConfig,
-                                       String certpem, String keypem) throws IOException {
-        var reg = loop.getMsquicRegistration();
-        var tmpAlloc = Allocator.ofAuto();
-        var alpn = List.of("h3");
+    public static QuicheFDs initClientQuic(EventLoopGroup loop, ConfigLoader loader) throws IOException {
+        return initClientQuic(loop.next().getSelectorEventLoop(), loader);
+    }
 
-        var retInt = new IntArray(tmpAlloc, 1);
-        assert Logger.lowLevelDebug("before init msquic configuration");
-        Configuration conf;
-        try (var tmpAllocator = Allocator.ofConfined()) {
-            var settings = MsQuicUtils.newSettings(90_000, tmpAllocator);
-            var alpnBuffers = MsQuicUtils.newAlpnBuffers(alpn, tmpAllocator);
-
-            var confAllocator = PooledAllocator.ofUnsafePooled();
-            var conf_ = reg.opts.registrationQ
-                .openConfiguration(alpnBuffers, alpn.size(), settings, null, retInt, confAllocator);
-            if (conf_ == null) {
-                confAllocator.close();
-                throw new IOException("ConfigurationOpen failed: " + retInt.get(0));
-            }
-            conf = new Configuration(new Configuration.Options(reg, conf_, confAllocator));
-            QuicCredentialConfig cred;
-            if (clientConfig != null) {
-                cred = MsQuicUtils.newClientCredential(!clientConfig.isVerifyCert(), tmpAllocator);
-                if (clientConfig.getQuicCacertsPath() != null) {
-                    cred.setCaCertificateFile(clientConfig.getQuicCacertsPath(), tmpAllocator);
-                }
-            } else {
-                cred = MsQuicUtils.newServerCredential(certpem, keypem, tmpAllocator);
-            }
-            int err = conf.opts.configurationQ.loadCredential(cred);
-            if (err != 0) {
-                conf.close();
-                throw new IOException("ConfigurationLoadCredential failed");
-            }
+    public static QuicheFDs initClientQuic(SelectorEventLoop loop, ConfigLoader loader) throws IOException {
+        if (!QuicConfig.isNativeSupported()) {
+            throw new IOException("quiche is not supported: the vpquiche native library is unavailable");
         }
-
-        return new QuicFDs(true, reg, conf, alpn);
+        return new QuicheFDs(loop, FDProvider.get().getProvided(), () -> {
+            var config = new QuicConfig();
+            try {
+                config.setApplicationProtocols(List.of("h3"))
+                    .setVerifyPeer(loader.isVerifyCert());
+                var cacerts = loader.getQuicCacertsPath();
+                if (cacerts != null && !cacerts.isBlank()) {
+                    config.loadVerifyLocations(Utils.filename(cacerts));
+                }
+                return config;
+            } catch (Throwable t) {
+                config.close();
+                throw t;
+            }
+        });
     }
 
-    public static FDs initClientQuic(EventLoopGroup loop, ConfigLoader loader) throws IOException {
-        return initQuicGeneral(loop, loader, null, null);
+    public static QuicheFDs initServerQuic(EventLoopGroup loop, String certPem, String keyPem) throws IOException {
+        return initServerQuic(loop.next().getSelectorEventLoop(), certPem, keyPem);
     }
 
-    public static FDs initServerQuic(EventLoopGroup loop, String certPem, String keyPem) throws IOException {
-        return initQuicGeneral(loop, null, certPem, keyPem);
+    public static QuicheFDs initServerQuic(SelectorEventLoop loop, String certPem, String keyPem) throws IOException {
+        if (!QuicConfig.isNativeSupported()) {
+            throw new IOException("quiche is not supported: the vpquiche native library is unavailable");
+        }
+        var certPath = Utils.filename(certPem);
+        var keyPath = Utils.filename(keyPem);
+        return new QuicheFDs(loop, FDProvider.get().getProvided(), () -> {
+            var config = new QuicConfig();
+            try {
+                return config
+                    .setApplicationProtocols(List.of("h3"))
+                    .setVerifyPeer(false)
+                    .loadCertificateChain(certPath)
+                    .loadPrivateKey(keyPath);
+            } catch (Throwable t) {
+                config.close();
+                throw t;
+            }
+        });
     }
 }

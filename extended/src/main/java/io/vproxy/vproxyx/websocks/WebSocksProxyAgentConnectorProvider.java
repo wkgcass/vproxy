@@ -522,8 +522,8 @@ public class WebSocksProxyAgentConnectorProvider implements Socks5ConnectorProvi
 
     static class CommonProcess {
         static ConnectableConnection makeRawConnection(SelectorEventLoop loop, SvrHandleConnector connector, SharedData sharedData) throws IOException {
-            if (loop == null && sharedData.svr.useKCP()) {
-                throw new IllegalArgumentException("loop must be specified when using kcp");
+            if (loop == null && (sharedData.svr.useKCP() || sharedData.svr.useQuic())) {
+                throw new IllegalArgumentException("loop must be specified when using kcp or quic");
             }
             if (sharedData.svr.useKCP()) {
                 var fds = sharedData.fds.get(loop);
@@ -537,7 +537,9 @@ public class WebSocksProxyAgentConnectorProvider implements Socks5ConnectorProvi
                     loop, fds);
             } else if (sharedData.svr.useQuic()) {
                 return connector.connect(
-                    WebSocksUtils.newConnectionOpts().setFDs(sharedData.quicFDs),
+                    WebSocksUtils.newConnectionOpts()
+                        .setFDs(sharedData.getQuicheFDs(loop))
+                        .setServerName(connector.getHostName()),
                     RingBuffer.allocateDirect(16384), RingBuffer.allocateDirect(16384));
             } else if (sharedData.svr.useUNet()) {
                 return connector.connect(

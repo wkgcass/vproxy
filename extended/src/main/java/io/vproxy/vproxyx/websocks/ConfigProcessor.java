@@ -11,7 +11,9 @@ import io.vproxy.base.dns.Resolver;
 import io.vproxy.base.selector.SelectorEventLoop;
 import io.vproxy.base.selector.wrap.h2streamed.H2StreamedClientFDs;
 import io.vproxy.base.selector.wrap.kcp.KCPFDs;
+import io.vproxy.base.selector.wrap.quic.QuicheFDs;
 import io.vproxy.base.selector.wrap.udp.UDPFDs;
+import io.vproxy.base.util.LogType;
 import io.vproxy.base.util.Logger;
 import io.vproxy.base.util.Network;
 import io.vproxy.base.util.callback.BlockCallback;
@@ -27,6 +29,8 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 public class ConfigProcessor {
     public final ConfigLoader configLoader;
@@ -34,7 +38,8 @@ public class ConfigProcessor {
     public final EventLoopGroup workerLoopGroup;
     private final Map<String, ServerGroup> servers = new HashMap<>();
     private final List<CertKey> httpsSniErasureCertKeys = new ArrayList<>();
-    private FDs quicFDs;
+    private final Map<SelectorEventLoop, QuicheFDs> quicFDs = new HashMap<>();
+    private boolean closed;
 
     public ConfigProcessor(ConfigLoader configLoader, EventLoopGroup hcLoopGroup, EventLoopGroup workerLoopGroup) {
         this.configLoader = configLoader;
@@ -42,8 +47,16 @@ public class ConfigProcessor {
         this.workerLoopGroup = workerLoopGroup;
     }
 
-    public void setQuicFDs(FDs quicFDs) {
-        this.quicFDs = quicFDs;
+    public synchronized QuicheFDs getQuicheFDs(SelectorEventLoop loop) throws IOException {
+        if (closed) {
+            throw new IOException("config processor is closed");
+        }
+        var fds = quicFDs.get(loop);
+        if (fds == null) {
+            fds = WebSocksQuicHelper.initClientQuic(loop, configLoader);
+            quicFDs.put(loop, fds);
+        }
+        return fds;
     }
 
     public int getSocks5ListenPort() {
@@ -272,7 +285,7 @@ public class ConfigProcessor {
                     }
                 }
                 var handle = addIntoServerGroup(alias, svr);
-                initSharedData(handle, svr, kcpFDs, quicFDs, svr.useUNet() ? unetFDs : null);
+                initSharedData(handle, svr, kcpFDs, svr.useUNet() ? unetFDs : null);
             }
         }
         if (hasUOT) {
@@ -345,7 +358,7 @@ public class ConfigProcessor {
         return handle;
     }
 
-    private void initSharedData(ServerGroup.ServerHandle handle, ServerList.Server svr, KCPFDs kcpFDs, FDs quicFDs, FDs unetFDs) throws Exception {
+    private void initSharedData(ServerGroup.ServerHandle handle, ServerList.Server svr, KCPFDs kcpFDs, FDs unetFDs) throws Exception {
         // init streamed fds
         Map<SelectorEventLoop, H2StreamedClientFDs> fds = new HashMap<>();
         if (svr.useKCP()) {
@@ -368,7 +381,40 @@ public class ConfigProcessor {
         // this will be used when connection establishes to remote
         // in WebSocksProxyAgentConnectorProvider.java
         // also in HttpDNSServer.java
-        handle.data = new SharedData(svr, fds, quicFDs, unetFDs);
+        handle.data = new SharedData(svr, fds, this, unetFDs);
+    }
+
+    public void close() {
+        List<Map.Entry<SelectorEventLoop, QuicheFDs>> toClose;
+        synchronized (this) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            toClose = new ArrayList<>(quicFDs.entrySet());
+            quicFDs.clear();
+        }
+        for (var entry : toClose) {
+            var loop = entry.getKey();
+            var fds = entry.getValue();
+            if (loop.isClosed()) {
+                continue;
+            }
+            var future = new CompletableFuture<Void>();
+            loop.runOnLoop(() -> {
+                try {
+                    fds.close();
+                    future.complete(null);
+                } catch (Throwable t) {
+                    future.completeExceptionally(t);
+                }
+            });
+            try {
+                future.get(10, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                Logger.error(LogType.SYS_ERROR, "failed to close QUIC FDs on " + loop, e);
+            }
+        }
     }
 
     private void loadCertKeyInAutoSignWorkingDirectory(File autoSignWorkingDirectory, String domain) throws Exception {

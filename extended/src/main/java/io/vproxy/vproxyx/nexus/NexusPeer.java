@@ -1,32 +1,34 @@
 package io.vproxy.vproxyx.nexus;
 
+import io.vproxy.base.quic.QuicConfig;
+import io.vproxy.base.quic.QuicConnection;
+import io.vproxy.base.quic.QuicEndpoint;
 import io.vproxy.base.selector.PeriodicEvent;
-import io.vproxy.base.selector.wrap.quic.QuicSocketFD;
+import io.vproxy.base.selector.wrap.quic.QuicheServerSocketFD;
+import io.vproxy.base.selector.wrap.quic.QuicheSocketFD;
 import io.vproxy.base.util.LogType;
 import io.vproxy.base.util.Logger;
 import io.vproxy.base.util.coll.RingQueue;
-import io.vproxy.msquic.*;
-import io.vproxy.msquic.callback.ConnectionCallback;
-import io.vproxy.msquic.callback.ConnectionCallbackList;
-import io.vproxy.msquic.wrap.Connection;
-import io.vproxy.msquic.wrap.Listener;
-import io.vproxy.pni.Allocator;
-import io.vproxy.pni.array.IntArray;
+import io.vproxy.vfd.FDProvider;
+import io.vproxy.vfd.IP;
 import io.vproxy.vfd.IPPort;
-import io.vproxy.vproxyx.nexus.entity.PeerAddressInfo;
 import io.vproxy.vproxyx.nexus.entity.LinkReq;
+import io.vproxy.vproxyx.nexus.entity.PeerAddressInfo;
 
 import java.io.IOException;
+import java.nio.channels.DatagramChannel;
 
 public class NexusPeer {
     public final NexusContext nctx;
     public final PeerAddressInfo remoteAddress;
     private boolean isServer = false;
 
-    private volatile boolean isInitialized = false; // controls whether quicConn is returned
+    private volatile boolean isInitialized = false;
     private PeriodicEvent periodicEvent = null;
     private NexusNode node;
-    private Connection quicConn;
+    private QuicConnection quicConn;
+    private QuicheServerSocketFD streamServer;
+    private QuicEndpoint clientEndpoint;
 
     private final RingQueue<LinkReq> linkUpdateEvents = new RingQueue<>();
 
@@ -39,86 +41,140 @@ public class NexusPeer {
         return new NexusPeer(nctx, connectTo);
     }
 
-    public static int createAccepted(NexusContext nctx, IPPort remote,
-                                     QuicConnection connQ, Listener listener, QuicListenerEventNewConnection data, Allocator allocator) {
-        var peer = new NexusPeer(nctx, new PeerAddressInfo(remote, 0));
+    public static NexusPeer createAccepted(NexusContext nctx, QuicConnection connection) throws IOException {
+        if (connection.peerCertificate() == null) {
+            connection.initiateClose(0x0a, "client certificate required");
+            Logger.warn(LogType.INVALID_EXTERNAL_DATA,
+                "rejecting QUIC connection from " + connection.getPeerAddress() + " without a client certificate");
+            return null;
+        }
+        var peer = new NexusPeer(nctx, new PeerAddressInfo(connection.getPeerAddress(), 0));
         peer.isServer = true;
-        ConnectionCallback cb = peer.new NexusNodeConnectionCallback();
-        if (nctx.debug) {
-            cb = ConnectionCallbackList.withLog(cb, true);
-        }
-        peer.quicConn = new Connection(new Connection.Options(listener, allocator, cb, connQ));
-        peer.quicConn.setConnectionInfo(data);
-        if (nctx.debug) {
-            peer.quicConn.enableTlsSecretDebug();
-        }
-        connQ.setCallbackHandler(MsQuicUpcall.connectionCallback, peer.quicConn.ref.MEMORY);
-        var err = connQ.setConfiguration(nctx.serverConfiguration.opts.configurationQ);
-        if (err != 0) {
-            peer.quicConn.close();
-        }
-        return err;
+        peer.initializeConnection(connection, false);
+        return peer;
+    }
+
+    private void initializeConnection(QuicConnection connection, boolean client) {
+        quicConn = connection;
+        streamServer = new QuicheServerSocketFD(connection, client);
+        streamServer.setAcceptListener(this::peerStreamStarted);
     }
 
     public void start() {
         if (isServer) {
             throw new UnsupportedOperationException();
         }
-        doConnect();
-        periodicEvent =
-            nctx.loop.getSelectorEventLoop().period(5_000, () -> {
-                if (quicConn != null) {
-                    // already connected
-                    return;
-                }
-                synchronized (this) {
-                    if (quicConn != null) {
-                        return;
-                    }
-                    doConnect();
-                }
-            });
+        var loop = nctx.loop.getSelectorEventLoop();
+        loop.runOnLoop(() -> {
+            doConnect();
+            scheduleReconnect();
+        });
+    }
+
+    private void scheduleReconnect() {
+        var loop = nctx.loop.getSelectorEventLoop();
+        periodicEvent = loop.period(5_000, () -> {
+            if (quicConn == null) {
+                doConnect();
+            }
+        });
     }
 
     private void doConnect() {
-        var allocator = Allocator.ofUnsafe();
-        Connection conn;
-        try (var tmpAllocator = Allocator.ofConfined()) {
-            var returnStatus = new IntArray(tmpAllocator, 1);
-            ConnectionCallback cb = new NexusNodeConnectionCallback();
-            if (nctx.debug) {
-                cb = ConnectionCallbackList.withLog(cb, true);
-            }
-            conn = new Connection(new Connection.Options(nctx.registration, allocator, cb,
-                ref -> nctx.registration.opts.registrationQ.openConnection(
-                    MsQuicUpcall.connectionCallback, ref.MEMORY, returnStatus, allocator
-                )));
-            if (returnStatus.get(0) != 0) {
-                Logger.error(LogType.CONN_ERROR, "creating quic connection failed, errcode=" + returnStatus.get(0));
-                conn.close();
-                return;
-            }
-            if (remoteAddress.localPort() != 0) {
-                var addr = MsQuicUtils.convertIPPortToQuicAddr(new IPPort("0.0.0.0", remoteAddress.localPort()), allocator);
-                int err = conn.connectionQ.setParam(MsQuicConsts.QUIC_PARAM_CONN_LOCAL_ADDRESS, (int) addr.MEMORY.byteSize(), addr.MEMORY);
-                if (err != 0) {
-                    Logger.error(LogType.CONN_ERROR, "failed to set local address, errcode=" + err);
-                    conn.close();
-                    return;
-                }
-            }
-        }
-        if (nctx.debug) {
-            conn.enableTlsSecretDebug();
-        }
-        int errcode = conn.start(nctx.clientConfiguration, remoteAddress.target());
-        if (errcode != 0) {
-            Logger.error(LogType.CONN_ERROR, "starting quic connection to " + remoteAddress + " failed, errcode=" + errcode);
-            conn.close();
+        if (quicConn != null || clientEndpoint != null) {
             return;
         }
-        quicConn = conn;
-        Logger.warn(LogType.ALERT, "trying to connect to " + remoteAddress + " ...");
+        QuicConfig config = null;
+        QuicEndpoint endpoint = null;
+        try {
+            var localAddress = routeLocalAddress(remoteAddress.target());
+            if (remoteAddress.localPort() != 0) {
+                localAddress = new IPPort(localAddress.getAddress(), remoteAddress.localPort());
+            }
+            config = nctx.configFactory.create();
+            endpoint = QuicEndpoint.bind(nctx.loop.getSelectorEventLoop(), FDProvider.get().getProvided(),
+                localAddress, config, false);
+            config = null;
+            endpoint.setConnectionListener(new QuicEndpoint.ConnectionListener() {
+                @Override
+                public void onProgress(QuicConnection connection) {
+                    progress(connection);
+                }
+
+                @Override
+                public void onEstablished(QuicConnection connection) {
+                    connected(connection);
+                }
+
+                @Override
+                public void onClosed(QuicConnection connection) {
+                    shutdownComplete(connection);
+                }
+            });
+            var connection = endpoint.connect(remoteAddress.target().getAddress().getHostName(), remoteAddress.target());
+            clientEndpoint = endpoint;
+            initializeConnection(connection, true);
+            Logger.warn(LogType.ALERT, "trying to connect to " + remoteAddress + " ...");
+        } catch (IOException | RuntimeException e) {
+            Logger.error(LogType.CONN_ERROR, "starting QUIC connection to " + remoteAddress + " failed", e);
+            if (endpoint != null) {
+                endpoint.close();
+            } else if (config != null) {
+                config.close();
+            }
+        }
+    }
+
+    private static IPPort routeLocalAddress(IPPort remote) throws IOException {
+        try (var channel = DatagramChannel.open()) {
+            channel.connect(remote.toInetSocketAddress());
+            var address = (java.net.InetSocketAddress) channel.getLocalAddress();
+            return new IPPort(IP.from(address.getAddress()), 0);
+        }
+    }
+
+    void progress(QuicConnection connection) {
+        if (quicConn == connection && streamServer != null) {
+            streamServer.progress();
+        }
+    }
+
+    void connected(QuicConnection connection) {
+        if (quicConn != connection) {
+            return;
+        }
+        if (isServer) {
+            Logger.alert("connection from " + remoteAddress + " established");
+            return;
+        }
+        Logger.alert("connected to " + remoteAddress);
+        try {
+            var fd = streamServer.openSocketFD();
+            StreamHandlers.INSTANCE.handleActiveControlStream(nctx, this, fd, true);
+        } catch (IOException | RuntimeException e) {
+            Logger.error(LogType.SOCKET_ERROR, "failed to create stream from " + connection, e);
+            terminate(connection, "failed to initiate control stream");
+        }
+    }
+
+    void shutdownComplete(QuicConnection connection) {
+        if (quicConn != connection) {
+            return;
+        }
+        streamServer.closed();
+        terminate(connection, "shutdown complete", true);
+    }
+
+    private void peerStreamStarted(QuicheSocketFD fd) {
+        if (isInitialized) {
+            StreamHandlers.INSTANCE.handleAccepted(nctx, this, fd);
+        } else if (isServer) {
+            StreamHandlers.INSTANCE.handlePassiveControlStream(nctx, this, fd);
+        } else {
+            Logger.error(LogType.INVALID_STATE,
+                "the connection " + remoteAddress + " is not initialized yet, stream will be closed");
+            fd.close();
+        }
     }
 
     public void linkUpdateEvent(LinkReq req) {
@@ -141,7 +197,15 @@ public class NexusPeer {
         return node;
     }
 
-    public void terminate(Connection terminateQuicConn, String reason) {
+    public boolean isInitialized() {
+        return isInitialized;
+    }
+
+    public void terminate(QuicConnection terminateQuicConn, String reason) {
+        terminate(terminateQuicConn, reason, false);
+    }
+
+    private void terminate(QuicConnection terminateQuicConn, String reason, boolean fromClosedCallback) {
         var quicConn = this.quicConn;
         if (quicConn != terminateQuicConn) {
             return;
@@ -155,28 +219,49 @@ public class NexusPeer {
         if (node != null) {
             nctx.nexus.remove(node);
         }
-        if (quicConn != null) {
-            if (quicConn.isConnected()) {
-                Logger.warn(LogType.ALERT, "quic connection " + remoteAddress + " terminated: " + reason);
+        if (!quicConn.isClosed() && quicConn.isEstablished()) {
+            Logger.warn(LogType.ALERT, "quic connection " + remoteAddress + " terminated: " + reason);
+        } else {
+            Logger.warn(LogType.ALERT, "quic connection " + remoteAddress + " terminated before connected");
+        }
+        if (!quicConn.isClosed() && !quicConn.isDraining()) {
+            quicConn.initiateClose(0, reason);
+        }
+        if (streamServer != null) {
+            streamServer.close();
+            streamServer = null;
+        }
+        var endpointToClose = clientEndpoint;
+        clientEndpoint = null;
+        if (endpointToClose != null) {
+            endpointToClose.setConnectionListener(null);
+            if (fromClosedCallback) {
+                nctx.loop.getSelectorEventLoop().nextTick(endpointToClose::close);
             } else {
-                Logger.warn(LogType.ALERT, "quic connection " + remoteAddress + " terminated before connected");
+                endpointToClose.flushNow();
+                endpointToClose.close();
             }
-            quicConn.close();
         }
         linkUpdateEvents.clear();
+        if (periodicEvent != null) {
+            periodicEvent.cancel();
+            scheduleReconnect();
+        }
     }
 
-    public void initialize(Connection quicConn, String nodeName) {
+    public void initialize(QuicConnection quicConn, String nodeName) {
         if (this.quicConn != quicConn) {
-            Logger.error(LogType.INVALID_STATE, "the old connection is initialized, old=" + quicConn + ", now=" + quicConn);
-            quicConn.close();
+            Logger.error(LogType.INVALID_STATE, "the old connection is initialized, old=" + quicConn + ", now=" + this.quicConn);
+            if (!quicConn.isClosed()) {
+                quicConn.initiateClose(0, "stale connection");
+            }
             return;
         }
         var node = nctx.nexus.getNode(nodeName);
         if (node != null) {
             if (node.peer != null || node == nctx.nexus.getSelfNode()) {
                 Logger.warn(LogType.INVALID_EXTERNAL_DATA,
-                    "received node " + nodeName + " from " + quicConn.getRemoteAddress() +
+                    "received node " + nodeName + " from " + quicConn.getPeerAddress() +
                     ", but the node already exists");
                 terminate(quicConn, "invalid node " + nodeName);
                 return;
@@ -202,75 +287,42 @@ public class NexusPeer {
         if (quicConn == null) {
             return;
         }
-        QuicSocketFD fd;
+        QuicheSocketFD fd;
         try {
-            fd = QuicSocketFD.newStream(nctx.debug, quicConn);
-        } catch (IOException e) {
-            Logger.error(LogType.CONN_ERROR, "failed to initiate quic stream to " + quicConn.getRemoteAddress(), e);
-            terminate(quicConn, "failed to initiate quic stream");
+            fd = streamServer.openSocketFD();
+        } catch (IOException | RuntimeException e) {
+            Logger.error(LogType.CONN_ERROR, "failed to initiate QUIC stream to " + quicConn.getPeerAddress(), e);
+            terminate(quicConn, "failed to initiate QUIC stream");
             return;
         }
         StreamHandlers.INSTANCE.handleActiveControlStream(nctx, this, fd, false);
     }
 
-    private class NexusNodeConnectionCallback implements ConnectionCallback {
-        @Override
-        public int connected(Connection conn, QuicConnectionEventConnected data) {
-            if (isServer) {
-                Logger.alert("connection from " + remoteAddress + " established");
-                return 0;
-            }
-            Logger.alert("connected to " + remoteAddress);
-            nctx.loop.getSelectorEventLoop().nextTick(() -> {
-                QuicSocketFD fd;
-                try {
-                    fd = QuicSocketFD.newStream(nctx.debug, conn);
-                } catch (IOException e) {
-                    Logger.error(LogType.SOCKET_ERROR, "failed to create stream from " + conn, e);
-                    conn.close();
-                    return;
-                }
-                StreamHandlers.INSTANCE.handleActiveControlStream(nctx, NexusPeer.this, fd, true);
-            });
-            return 0;
-        }
-
-        @Override
-        public int shutdownComplete(Connection conn, QuicConnectionEventConnectionShutdownComplete data) {
-            terminate(conn, "shutdown complete");
-            return 0;
-        }
-
-        @Override
-        public int peerStreamStarted(Connection conn, QuicConnectionEventPeerStreamStarted data) {
-            var fd = QuicSocketFD.wrapAcceptedStream(nctx.debug, conn, data.getStream());
-            if (isInitialized) {
-                StreamHandlers.INSTANCE.handleAccepted(nctx, NexusPeer.this, fd);
-            } else if (isServer) {
-                StreamHandlers.INSTANCE.handlePassiveControlStream(nctx, NexusPeer.this, fd);
-            } else {
-                Logger.error(LogType.INVALID_STATE, "the connection " + remoteAddress + " is not initialized yet, stream will be closed");
-                nctx.loop.getSelectorEventLoop().nextTick(fd::close);
-            }
-            return 0;
-        }
-    }
-
-    public Connection getQuicConnection() {
+    public QuicConnection getQuicConnection() {
         if (isInitialized) {
             return quicConn;
         }
         return null;
     }
 
+    public QuicheSocketFD openStream() throws IOException {
+        var connection = getQuicConnection();
+        if (connection == null) {
+            throw new IOException("peer is not initialized");
+        }
+        var fd = streamServer.openSocketFD();
+        return fd;
+    }
+
     public void close() {
-        var periodicEvent = this.periodicEvent;
-        this.periodicEvent = null;
-        if (periodicEvent != null) {
-            periodicEvent.cancel();
-        }
-        if (quicConn != null) {
-            terminate(quicConn, "closed");
-        }
+        nctx.loop.getSelectorEventLoop().runOnLoop(() -> {
+            if (periodicEvent != null) {
+                periodicEvent.cancel();
+                periodicEvent = null;
+            }
+            if (quicConn != null) {
+                terminate(quicConn, "closed");
+            }
+        });
     }
 }

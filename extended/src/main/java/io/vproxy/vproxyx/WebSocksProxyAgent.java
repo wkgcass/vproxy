@@ -17,7 +17,7 @@ import io.vproxy.component.proxy.Proxy;
 import io.vproxy.component.proxy.ProxyNetConfig;
 import io.vproxy.dns.DNSServer;
 import io.vproxy.lib.http1.CoroutineHttp1Server;
-import io.vproxy.msquic.MsQuicInitializer;
+import io.vproxy.base.quic.QuicConfig;
 import io.vproxy.socks.Socks5ProxyProtocolHandler;
 import io.vproxy.vfd.FDProvider;
 import io.vproxy.vfd.FDs;
@@ -119,27 +119,18 @@ public class WebSocksProxyAgent {
             workers = 1; // restrict to one thread
         }
 
+        if (configLoader.isQuicEnabled() && !QuicConfig.isNativeSupported()) {
+            throw new Exception("quiche is not supported: the vpquiche native library is unavailable");
+        }
+
         // initiate the worker event loop(s)
-        // for quic, let the QuicRegistration init workers
-        FDs quicFDs = null;
-        if (configLoader.isQuicEnabled()) {
-            if (!MsQuicInitializer.isSupported()) {
-                throw new Exception("quic is not supported");
-            }
-            worker = new EventLoopGroup("worker-group", new Annotations(Map.of(
-                AnnotationKeys.EventLoopGroup_UseMsQuic.name, "true"
-            )));
-            quicFDs = WebSocksQuicHelper.initClientQuic(worker, configLoader);
-        } else {
-            worker = new EventLoopGroup("worker-group");
-            for (int i = 0; i < workers; ++i) {
-                worker.add("worker-loop-" + i);
-            }
+        worker = new EventLoopGroup("worker-group");
+        for (int i = 0; i < workers; ++i) {
+            worker.add("worker-loop-" + i);
         }
 
         // parse config
         configProcessor = new ConfigProcessor(configLoader, worker, worker);
-        configProcessor.setQuicFDs(quicFDs);
         configProcessor.parse();
 
         // acceptor
@@ -471,6 +462,7 @@ public class WebSocksProxyAgent {
                 Logger.warn(LogType.ALERT, "stopping server group: " + server.alias);
                 server.clear();
             }
+            configProcessor.close();
         }
         configProcessor = null;
         // terminate threads
