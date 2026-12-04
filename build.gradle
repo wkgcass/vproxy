@@ -108,6 +108,20 @@ subprojects {
         javaLauncher.set(javaToolchains.launcherFor(java.toolchain))
     }
     tasks.withType(Test) {
+        def nativeLibraryPath = gradle.startParameter.systemPropertiesArgs.get("java.library.path")
+        if (nativeLibraryPath == null) {
+            nativeLibraryPath = project.rootProject.rootDir.getAbsolutePath() + '/base/src/main/c'
+        }
+        jvmArgs += '-Djava.library.path=' + nativeLibraryPath
+        for (def name : ["vfd", "vproxy.test.quiche.required", "vproxy.test.quiche.apps"]) {
+            def value = System.getProperty(name)
+            if (value != null) {
+                if (name == "vproxy.test.quiche.apps" && !value.isBlank()) {
+                    value = project.rootProject.file(value).absolutePath
+                }
+                systemProperty name, value
+            }
+        }
         jvmArgs += '--enable-native-access=ALL-UNNAMED'
         jvmArgs += '--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED'
         jvmArgs += '--add-exports=java.base/sun.net.dns=ALL-UNNAMED'
@@ -145,7 +159,7 @@ subprojects {
         enabled = false
     }
 
-    def releaseProjects = ['dep', 'base', 'lib', 'adaptor-netty', 'adaptor-vertx', 'msquic-dummy', 'static']
+    def releaseProjects = ['dep', 'base', 'lib', 'adaptor-netty', 'adaptor-vertx', 'static']
     if (System.getProperty("MavenLocalInstall", "false") == "true") {
         releaseProjects.addAll(['core', 'extended', 'app', 'all'])
     }
@@ -231,14 +245,6 @@ project(':dep') {
 }
 
 project(':pni-template') {
-    sourceSets {
-        main {
-            java {
-                srcDirs = ['src/main/java',
-                           project.rootProject.rootDir.getAbsolutePath() + '/submodules/msquic-java/template/src/main/java']
-            }
-        }
-    }
     dependencies {
         implementation project(':dep')
     }
@@ -259,8 +265,7 @@ project(':pni-template') {
                 Pattern.compile('io\\.vproxy\\.vfd.*'),
                 Pattern.compile('io\\.vproxy\\.xdp.*'),
                 Pattern.compile('io\\.vproxy\\.fubuki.*'),
-                Pattern.compile('io\\.vproxy\\.msquic\\.CxPlat.*'),
-                Pattern.compile('^io\\.vproxy\\.msquic\\.MsQuicMod2$'),
+                Pattern.compile('io\\.vproxy\\.quiche.*'),
             ))
             .setJavaOutputBaseDirectory(workingDir + '/base/src/main/generated')
             .setCOutputDirectory(workingDir + '/base/src/main/c-generated')
@@ -300,19 +305,15 @@ project(':pni-template') {
 
 project(':base') {
     def baseGenPath = 'src/main/generated'
-    def msquicGenPath = project.rootProject.rootDir.getAbsolutePath() + '/submodules/msquic-java/core/src/main/generated'
     def vpxdpGenPath = project.rootProject.rootDir.getAbsolutePath() + '/submodules/vpxdp/vpxdp-java/core/src/main/generated'
     if (isNativeImage) {
         baseGenPath = 'src/main/generated-graal'
-        msquicGenPath = project.rootProject.rootDir.getAbsolutePath() + '/submodules/msquic-java/core/src/main/generated-graal'
         vpxdpGenPath = project.rootProject.rootDir.getAbsolutePath() + '/submodules/vpxdp/vpxdp-java/core/src/main/generated-graal'
     }
     sourceSets {
         main {
             java {
                 srcDirs = ['src/main/java', baseGenPath,
-                           project.rootProject.rootDir.getAbsolutePath() + '/submodules/msquic-java/core/src/main/java',
-                           msquicGenPath,
                            project.rootProject.rootDir.getAbsolutePath() + '/submodules/vpxdp/vpxdp-java/core/src/main/java',
                            vpxdpGenPath,
                 ]
@@ -322,6 +323,10 @@ project(':base') {
     compileJava {
         options.compilerArgs += '--add-exports=java.base/jdk.internal.misc=io.vproxy.base'
         options.compilerArgs += '--add-exports=java.base/sun.net.dns=io.vproxy.base'
+        if (isNativeImage) {
+            options.compilerArgs += '--add-modules=org.graalvm.nativeimage,org.graalvm.word'
+            options.compilerArgs += '--add-exports=org.graalvm.nativeimage/io.vproxy.r.org.graalvm.nativeimage=io.vproxy.base'
+        }
     }
     compileKotlin {
         destinationDirectory = compileJava.destinationDir
@@ -342,7 +347,6 @@ project(':lib') {
 
     dependencies {
         api project(':base')
-        api project(':msquic-dummy')
     }
 }
 
@@ -415,7 +419,6 @@ project(':all') {
         api project(':extended')
         api project(':static')
         api project(':app')
-        api project(':msquic-dummy')
 
         compileOnly group: 'io.vproxy', name: 'graal-sdk-mock-nativeimage', version: GRAAL_SDK_MOCK_VERSION
         runtimeOnly group: 'io.vproxy', name: 'graal-sdk-mock-runtime', version: GRAAL_SDK_MOCK_VERSION
@@ -428,12 +431,7 @@ project(':all') {
         }
         classpath = sourceSets.test.runtimeClasspath
         workingDir = project.rootProject.rootDir.getAbsolutePath()
-        systemProperty("java.library.path",
-            "./submodules/msquic/build/bin/Release" +
-                File.pathSeparator +
-                "./submodules/msquic-java/core/src/main/c" +
-                File.pathSeparator +
-                "./base/src/main/c")
+        systemProperty("java.library.path", "./base/src/main/c")
         systemProperty("vfd", "posix")
         main = "io.vproxy.app.app.Main"
     }
@@ -533,8 +531,6 @@ project(':test') {
     }
 
     task runPanamaTest(type: Test) {
-        jvmArgs += '-Djava.library.path=' +
-            project.rootProject.rootDir.getAbsolutePath() + '/base/src/main/c'
         jvmArgs += '-Dvfd=posix'
 
         include '**/TestPanamaGeneralPosix.class'
@@ -587,14 +583,7 @@ project(':test') {
         }
         classpath = sourceSets.test.runtimeClasspath
         workingDir = project.rootProject.rootDir.getAbsolutePath()
-        def msquicLD = "./submodules/msquic/build/bin/Release"
-        if (org.gradle.internal.os.OperatingSystem.current().isWindows()) {
-            msquicLD = "./submodules/msquic/artifacts/bin/windows/x64_Release_openssl"
-        }
-        systemProperty("java.library.path",
-            msquicLD +
-            File.pathSeparator +
-            "./base/src/main/c")
+        systemProperty("java.library.path", "./base/src/main/c")
         if (org.gradle.internal.os.OperatingSystem.current().isWindows()) {
             systemProperty("vfd", "windows")
         } else {
@@ -631,11 +620,6 @@ project(':test') {
     }
 }
 
-project(':msquic-dummy') {
-    dependencies {
-        api project(':base')
-    }
-}
 
 project(':static') {
     jar {

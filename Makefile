@@ -2,6 +2,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := jar
 
 VERSION := $(shell cat base/src/main/java/io/vproxy/base/util/Version.java | grep '_THE_VERSION_' | awk '{print $7}' | cut -d '"' -f 2)
+COMPILE_IMAGE ?= vproxyio/compile:latest
 OS := $(shell uname)
 ARCH := $(shell uname -m)
 #
@@ -13,21 +14,24 @@ endif
 
 ifeq ($(OS),Linux)
 LINUX_ARCH = $(ARCH)
-else
-LINUX_ARCH := $(shell docker run --rm vproxyio/compile:latest uname -m)
-endif
-#
-ifeq ($(LINUX_ARCH),arm64)
-LINUX_ARCH := aarch64
-else ifeq ($(LINUX_ARCH),amd64)
-LINUX_ARCH := x86_64
+else ifeq ($(OS),Darwin)
+LINUX_ARCH = $(shell a=$$(docker run --rm $(COMPILE_IMAGE) uname -m); if [ "$$a" = "arm64" ]; then echo aarch64; elif [ "$$a" = "amd64" ]; then echo x86_64; else echo "$$a"; fi)
 endif
 
 IS_WIN = 0
 ifneq (,$(findstring MINGW,$(OS)))
   IS_WIN = 1
+else ifneq (,$(findstring MSYS,$(OS)))
+  IS_WIN = 1
 else ifneq (,$(findstring Windows,$(OS)))
   IS_WIN = 1
+endif
+
+ifeq (1,$(IS_WIN))
+ifneq ($(VCToolsInstallDir),)
+CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER ?= $(VCToolsInstallDir)\bin\HostX64\x64\link.exe
+export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
+endif
 endif
 
 DOCKER_PLUGIN_WORKDIR ?= "."
@@ -52,11 +56,11 @@ clean: clean-jar
 	rm -f ./*.build_artifacts.txt
 	rm -f ./module-info.class
 	rm -rf ./io
-	cd submodules/msquic && make clean
 	rm -f ./*.so
 	rm -f ./*.dylib
 	rm -f ./*.dll
 	cd ./submodules/fubuki/ && cargo clean
+	rm -rf ./build/quiche
 
 .PHONY: clean-docker-plugin-rootfs
 clean-docker-plugin-rootfs:
@@ -71,9 +75,17 @@ init-apt:
 	./misc/init-apt.sh
 
 .PHONY: all
-all: clean jar-with-lib jlink image docker docker-network-plugin
+all: clean image jlink docker docker-network-plugin
+
+.PHONY: graal-bindings
+graal-bindings:
+	/usr/bin/env bash ./gradlew --no-daemon :pni-template:pniGenerate :pni-template:pniGenerateGraal
+	cd ./submodules/vpxdp/vpxdp-java && /usr/bin/env bash ./gradlew --no-daemon :pni-template:pniGenerate :pni-template:pniGenerateGraal
 
 .PHONY: generate-module-info
+ifeq ($(VPROXY_BUILD_GRAAL_NATIVE_IMAGE),true)
+generate-module-info: graal-bindings
+endif
 generate-module-info:
 	/usr/bin/env bash ./gradlew GenerateModuleInfo --no-daemon
 
@@ -88,8 +100,7 @@ _add_linux_so_to_zip:
 	cp ./base/src/main/c/libvfdposix.so ./io/vproxy/libvfdposix-$(LINUX_ARCH).so
 	cp ./submodules/vpxdp/libvpxdp.so ./io/vproxy/libvpxdp-$(LINUX_ARCH).so
 	cp ./submodules/vpxdp/submodules/xdp-tools/lib/libxdp/libxdp.so.1.4.0 ./io/vproxy/libxdp-$(LINUX_ARCH).so
-	cp ./libmsquic.so ./io/vproxy/libmsquic-$(LINUX_ARCH).so
-	cp ./base/src/main/c/libmsquic-java.so ./io/vproxy/libmsquic-java-$(LINUX_ARCH).so
+	cp ./base/src/main/c/libvpquiche.so ./io/vproxy/libvpquiche-$(LINUX_ARCH).so
 	cp ./submodules/fubuki/target/release/libfubukil.so ./io/vproxy/libfubuki-$(LINUX_ARCH).so
 	cp ./base/src/main/c/libvpfubuki.so ./io/vproxy/libvpfubuki-$(LINUX_ARCH).so
 	cp ./base/src/main/c/libpni.so ./io/vproxy/libpni-$(LINUX_ARCH).so
@@ -97,23 +108,21 @@ _add_linux_so_to_zip:
 		./io/vproxy/libvfdposix-$(LINUX_ARCH).so \
 		./io/vproxy/libvpxdp-$(LINUX_ARCH).so \
 		./io/vproxy/libxdp-$(LINUX_ARCH).so \
-		./io/vproxy/libmsquic-$(LINUX_ARCH).so \
-		./io/vproxy/libmsquic-java-$(LINUX_ARCH).so \
+		./io/vproxy/libvpquiche-$(LINUX_ARCH).so \
 		./io/vproxy/libfubuki-$(LINUX_ARCH).so \
 		./io/vproxy/libvpfubuki-$(LINUX_ARCH).so \
 		./io/vproxy/libpni-$(LINUX_ARCH).so
 	rm -r ./io
 
 .PHONY: native-no-docker
-native-no-docker: libpni vfdposix quic fubuki
-	cp ./submodules/msquic/build/bin/Release/libmsquic.dylib ./libmsquic.dylib
+native-no-docker: libpni vfdposix vpquiche fubuki
 .PHONY: native
 ifeq ($(OS),Linux)
 native: libpni vfdposix vpxdp quic-all fubuki
 else ifeq ($(OS),Darwin)
 native: libpni-linux libpni vfdposix-linux vfdposix vpxdp-linux quic-all fubuki-linux fubuki
 else
-native: libpni vfdwindows quic fubuki
+native: libpni vfdwindows vpquiche fubuki
 endif
 
 .PHONY: jar-with-lib
@@ -121,28 +130,44 @@ ifeq ($(OS),Linux)
 jar-with-lib: clean jar native _add_linux_so_to_zip
 .PHONY: jar-with-lib-skip-native
 jar-with-lib-skip-native: jar _add_linux_so_to_zip
-else
-jar-with-lib: clean jar native _add_linux_so_to_zip jar-with-lib-skip-native
-.PHONY: jar-with-lib-no-docker
-jar-with-lib-no-docker: clean jar native-no-docker jar-with-lib-skip-native
+else ifneq (0,$(IS_WIN))
+jar-with-lib: clean jar native _add_windows_dll_to_zip
 .PHONY: jar-with-lib-skip-native
-jar-with-lib-skip-native: clean-jar jar
+jar-with-lib-skip-native: jar _add_windows_dll_to_zip
+else
+jar-with-lib: clean jar native _add_linux_so_to_zip _add_darwin_dylib_to_zip
+.PHONY: jar-with-lib-no-docker
+jar-with-lib-no-docker: clean jar native-no-docker _add_darwin_dylib_to_zip
+.PHONY: jar-with-lib-skip-native
+jar-with-lib-skip-native: jar _add_darwin_dylib_to_zip
+.PHONY: _add_darwin_dylib_to_zip
+_add_darwin_dylib_to_zip:
 	mkdir -p ./io/vproxy/
 	cp ./base/src/main/c/libvfdposix.dylib ./io/vproxy/libvfdposix-$(ARCH).dylib
-	cp ./libmsquic.dylib ./io/vproxy/libmsquic-$(ARCH).dylib
-	cp ./base/src/main/c/libmsquic-java.dylib ./io/vproxy/libmsquic-java-$(ARCH).dylib
+	cp ./base/src/main/c/libvpquiche.dylib ./io/vproxy/libvpquiche-$(ARCH).dylib
 	cp ./submodules/fubuki/target/release/libfubukil.dylib ./io/vproxy/libfubuki-$(ARCH).dylib
 	cp ./base/src/main/c/libvpfubuki.dylib ./io/vproxy/libvpfubuki-$(ARCH).dylib
 	cp ./base/src/main/c/libpni.dylib ./io/vproxy/libpni-$(ARCH).dylib
 	zip build/libs/vproxy.jar \
 		./io/vproxy/libvfdposix-$(ARCH).dylib \
-		./io/vproxy/libmsquic-$(ARCH).dylib \
-		./io/vproxy/libmsquic-java-$(ARCH).dylib \
+		./io/vproxy/libvpquiche-$(ARCH).dylib \
 		./io/vproxy/libfubuki-$(ARCH).dylib \
 		./io/vproxy/libvpfubuki-$(ARCH).dylib \
 		./io/vproxy/libpni-$(ARCH).dylib
 	rm -r ./io
 endif
+
+.PHONY: _add_windows_dll_to_zip
+_add_windows_dll_to_zip:
+	mkdir -p ./io/vproxy/
+	cp ./base/src/main/c/pni.dll ./io/vproxy/pni-$(ARCH).dll
+	cp ./base/src/main/c/vfdwindows.dll ./io/vproxy/vfdwindows-$(ARCH).dll
+	cp ./base/src/main/c/vpquiche.dll ./io/vproxy/vpquiche-$(ARCH).dll
+	zip build/libs/vproxy.jar \
+		./io/vproxy/pni-$(ARCH).dll \
+		./io/vproxy/vfdwindows-$(ARCH).dll \
+		./io/vproxy/vpquiche-$(ARCH).dll
+	rm -r ./io
 
 .PHONY: jar-no-dep
 jar-no-dep: jar-with-lib
@@ -161,7 +186,7 @@ jar-no-dep: jar-with-lib
 	zip -d -q build/libs/vproxy-no-dep.jar 'vpreprocessor/*'
 
 .PHONY: jlink
-jlink: jar
+jlink: jar-with-lib
 	rm -rf ./build/image
 	jlink --add-modules jdk.unsupported,jdk.crypto.cryptoki --output ./build/image
 	cp ./build/libs/vproxy.jar    ./build/image/lib/vproxy.jar
@@ -169,11 +194,11 @@ jlink: jar
 	cp ./jlink-scripts/vproxy.bat ./build/image/bin/vproxy.bat
 
 .PHONY: vfdposix
-vfdposix: libpni
+vfdposix:
 	cd ./base/src/main/c && /usr/bin/env bash ./make-general.sh
 
 .PHONY: ios-vfdposix
-ios-vfdposix: ios-libpni
+ios-vfdposix:
 	cd ./base/src/main/c && /usr/bin/env bash ./make-ios-general.sh
 
 .PHONY: vpxdp
@@ -184,23 +209,18 @@ else
 vpxdp: vpxdp-linux
 endif
 
-.PHONY: msquic-java
-ifeq (0,$(IS_WIN))
-msquic-java: libpni
-	cd ./base/src/main/c && \
-	MSQUIC_LD=../../../../submodules/msquic/build/bin/Release \
-	MSQUIC_INC=../../../../submodules/msquic/src/inc \
-	/usr/bin/env bash ./make-quic.sh
-else
-msquic-java: libpni
-	cd ./base/src/main/c && \
-	MSQUIC_LD=../../../../submodules/msquic/artifacts/bin/windows/x64_Release_openssl \
-	MSQUIC_INC=../../../../submodules/msquic/src/inc \
-	/usr/bin/env bash ./make-quic.sh
-endif
-.PHONY: msquic
-msquic:
-	cd ./submodules/msquic/ && make
+.PHONY: quiche
+quiche:
+	/usr/bin/env bash ./misc/quiche/build.sh
+
+.PHONY: vpquiche
+vpquiche: quiche
+	/usr/bin/env bash ./gradlew --no-daemon :pni-template:pniGenerate :pni-template:pniGenerateGraal
+	cd ./base/src/main/c && /usr/bin/env bash ./make-vpquiche.sh
+
+.PHONY: quiche-probe
+quiche-probe: vpquiche
+	cd ./base/src/main/c && /usr/bin/env bash ./make-vpquiche-probe.sh
 
 .PHONY: fubuki
 fubuki: libpni
@@ -210,14 +230,11 @@ fubuki: libpni
 .PHONY: libpni-linux
 .PHONY: vfdposix-linux
 .PHONY: vpxdp-linux
-.PHONY: msquic-java-linux
-.PHONY: msquic-linux
 ifeq ($(OS),Linux)
 libpni-linux: libpni
 vfdposix-linux: vfdposix
 vpxdp-linux: vpxdp
-msquic-java-linux: msquic-java
-msquic-linux: msquic
+quic-linux: vpquiche
 fubuki-linux: fubuki
 else
 libpni-linux:
@@ -225,70 +242,48 @@ libpni-linux:
 	--rm \
 	-v $(shell pwd):/vproxy \
 	-e VPROXY_BUILD_GRAAL_NATIVE_IMAGE="${VPROXY_BUILD_GRAAL_NATIVE_IMAGE}" \
-	vproxyio/compile:latest \
+	$(COMPILE_IMAGE) \
 	make libpni
 vfdposix-linux:
 	docker run \
 	--rm \
 	-v $(shell pwd):/vproxy \
 	-e VPROXY_BUILD_GRAAL_NATIVE_IMAGE="${VPROXY_BUILD_GRAAL_NATIVE_IMAGE}" \
-	vproxyio/compile:latest \
+	$(COMPILE_IMAGE) \
 	make vfdposix
 vpxdp-linux:
 	docker run \
 	--rm \
 	-v $(shell pwd):/vproxy \
 	-e VPROXY_BUILD_GRAAL_NATIVE_IMAGE="${VPROXY_BUILD_GRAAL_NATIVE_IMAGE}" \
-	vproxyio/compile:latest \
+	$(COMPILE_IMAGE) \
 	make vpxdp
-msquic-java-linux:
+quic-linux:
 	docker run \
 	--rm \
 	-v $(shell pwd):/vproxy \
-	-v "$(shell pwd)/submodules/msquic/src/inc:/msquic/src/inc" \
-	-v "$(shell pwd)/submodules/msquic/build/bin/Release:/msquic/build/bin/Release" \
-	-e MSQUIC_INC=/msquic/src/inc \
-	-e MSQUIC_LD=/msquic/build/bin/Release \
+	-v $(shell pwd)/cargo-cache/git:/root/.cargo/git \
+	-v $(shell pwd)/cargo-cache/registry:/root/.cargo/registry \
 	-e VPROXY_BUILD_GRAAL_NATIVE_IMAGE="${VPROXY_BUILD_GRAAL_NATIVE_IMAGE}" \
-	vproxyio/compile:latest \
-	make msquic-java
-msquic-linux:
-	docker run \
-	--rm \
-	-v $(shell pwd):/vproxy \
-	vproxyio/compile:latest \
-	make msquic
+	$(COMPILE_IMAGE) \
+	make vpquiche
 fubuki-linux:
 	docker run \
 	--rm \
 	-v $(shell pwd):/vproxy \
 	-v $(shell pwd)/cargo-cache/git:/root/.cargo/git \
 	-v $(shell pwd)/cargo-cache/registry:/root/.cargo/registry \
-	vproxyio/compile:latest \
+	$(COMPILE_IMAGE) \
 	make fubuki
 endif
 
 .PHONY: quic
-ifeq (0,$(IS_WIN))
-quic: vfdposix msquic msquic-java
-else
-quic: vfdwindows msquic msquic-java
-endif
-.PHONY: quic-linux
-quic-linux: vfdposix-linux msquic-linux msquic-java-linux
-.PHONY: _quic-all-linux
-_quic-all-linux:
-	rm -rf ./submodules/msquic/build
-	make quic-linux
-	cp ./submodules/msquic/build/bin/Release/libmsquic.so ./libmsquic.so
+quic: vpquiche
 .PHONY: quic-all
 ifeq ($(OS),Linux)
-quic-all: _quic-all-linux
+quic-all: quic
 else
-quic-all: _quic-all-linux
-	rm -rf ./submodules/msquic/build
-	make quic
-	cp ./submodules/msquic/build/bin/Release/libmsquic.dylib ./libmsquic.dylib
+quic-all: quic-linux quic
 endif
 
 .PHONY: vfdwindows

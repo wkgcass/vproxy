@@ -7,7 +7,14 @@ echo "    git config --global core.autocrlf false"
 echo "---"
 
 echo "installing necessary softwares"
-sudo apt install -y git build-essential zip libelf-dev libbpf-dev cmake
+sudo apt update
+sudo apt install -y git build-essential zip libelf-dev libbpf-dev libpcap-dev cmake clang llvm libclang-dev curl ca-certificates
+if ! command -v rustup >/dev/null 2>&1; then
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+        | sh -s -- -y --profile minimal --default-toolchain none
+fi
+export PATH="$HOME/.cargo/bin:$PATH"
+rustup toolchain install 1.88.0 --profile minimal
 echo "---"
 
 echo "'make init' to initiate this project"

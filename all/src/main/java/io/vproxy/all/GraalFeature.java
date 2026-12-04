@@ -13,7 +13,7 @@ public class GraalFeature implements Feature {
     @Override
     public void duringSetup(DuringSetupAccess access) {
         loadFeature(access, "io.vproxy.base.NativeAccessGraalFeature");
-        loadFeature(access, "io.vproxy.msquic.Feature");
+        loadFeature(access, "io.vproxy.vpxdp.NativeAccessGraalFeature");
 
         var reflectClasses = List.of(
             io.vproxy.app.app.cmd.Action.class,
@@ -34,8 +34,7 @@ public class GraalFeature implements Feature {
             "fubuki",
             "fubukil",
             "vpfubuki",
-            "msquic",
-            "msquic-java",
+            "vpquiche",
             "xdp",
             "vpxdp",
             "vfdposix",

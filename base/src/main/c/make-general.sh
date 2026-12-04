@@ -1,5 +1,7 @@
 #!/bin/bash
 
+set -euo pipefail
+
 os=`uname`
 
 target="vfdposix"
@@ -23,16 +25,15 @@ rm -f "$target"
 LIBAE="../../../../submodules/libae/src"
 
 GENERATED_PATH="../c-generated"
-if [ "$VPROXY_BUILD_GRAAL_NATIVE_IMAGE" == "true" ]; then
+if [ "${VPROXY_BUILD_GRAAL_NATIVE_IMAGE:-false}" == "true" ]; then
     GENERATED_PATH="${GENERATED_PATH}-graal"
-    GCC_OPTS="$GCC_OPTS -DPNI_GRAAL=1"
+    GCC_OPTS="${GCC_OPTS:-} -DPNI_GRAAL=1"
 fi
 
 gcc -std=gnu99 -O2 \
-    $GCC_OPTS \
+    ${GCC_OPTS:-} \
     -I "$LIBAE" \
     -I "$GENERATED_PATH" \
-    -L . \
-    -shared -Werror -lc -lpthread -lpni -fPIC \
+    -shared -Werror -lc -lpthread -fPIC \
     io_vproxy_vfd_posix_GeneralPosix.c $LIBAE/ae.c $LIBAE/anet.c $LIBAE/zmalloc.c $LIBAE/monotonic.c \
     -o "$target"
