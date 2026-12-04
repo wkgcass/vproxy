@@ -1,0 +1,34 @@
+diff --git a/quiche/src/h3/ffi.rs b/quiche/src/h3/ffi.rs
+index 2b3b1c91..b69708b3 100644
+--- a/quiche/src/h3/ffi.rs
++++ b/quiche/src/h3/ffi.rs
+@@ -161,6 +161,15 @@ pub extern "C" fn quiche_h3_event_type(ev: &h3::Event) -> u32 {
+     }
+ }
+ 
++#[no_mangle]
++pub extern "C" fn quiche_h3_event_reset_error(ev: &h3::Event) -> u64 {
++    match ev {
++        h3::Event::Reset(err) => *err,
++
++        _ => 0,
++    }
++}
++
+ #[no_mangle]
+ pub extern "C" fn quiche_h3_event_for_each_header(
+     ev: &h3::Event,
+diff --git a/quiche/include/quiche.h b/quiche/include/quiche.h
+index aac5a741..eeac65b0 100644
+--- a/quiche/include/quiche.h
++++ b/quiche/include/quiche.h
+@@ -1183,6 +1183,9 @@ int64_t quiche_h3_conn_poll(quiche_h3_conn *conn, quiche_conn *quic_conn,
+ // Returns the type of the event.
+ enum quiche_h3_event_type quiche_h3_event_type(quiche_h3_event *ev);
+ 
++// Returns the application error code for a Reset event, or zero for other events.
++uint64_t quiche_h3_event_reset_error(const quiche_h3_event *ev);
++
+ // Iterates over the headers in the event.
+ //
+ // The `cb` callback will be called for each header in `ev`. `cb` should check

@@ -8,12 +8,6 @@
 #   - target triple: arm64-apple-ios$MIN_IOS_VERSION (+ -simulator for
 #     SDK_NAME=iphonesimulator)
 #
-# libpni.framework (make-ios-pni.sh) must be built first: this script links
-# against it with -lpni, exactly like make-general.sh does on the desktop.
-# The resulting dependency is @rpath/libpni.framework/libpni.dylib; dyld
-# resolves it either against the already-loaded libpni (Main loads it first)
-# or through the app's standard @executable_path/Frameworks rpath.
-#
 # The executable is named libvfdposix.dylib inside the framework, mirroring
 # the desktop dylib, so the unmodified vproxy jar can load it with
 # System.loadLibrary("vfdposix") when java.library.path contains the
@@ -59,7 +53,7 @@ LIBAE="../../../../submodules/libae/src"
 GENERATED_PATH="../c-generated"
 if [ "${VPROXY_BUILD_GRAAL_NATIVE_IMAGE:-}" == "true" ]; then
     GENERATED_PATH="${GENERATED_PATH}-graal"
-    GCC_OPTS="$GCC_OPTS -DPNI_GRAAL=1"
+    GCC_OPTS="${GCC_OPTS:-} -DPNI_GRAAL=1"
 fi
 
 # fail fast when the PNI generated code or libae is missing
@@ -71,12 +65,6 @@ for f in "$GENERATED_PATH/pni.h" "$GENERATED_PATH/io_vproxy_vfd_posix_PosixNativ
 done
 if [[ ! -f "$LIBAE/ae.c" ]]; then
     echo "missing $LIBAE/ae.c, run 'git submodule update --init --recursive' first"
-    exit 1
-fi
-
-FW_PNI="libpni.framework"
-if [[ ! -f "$FW_PNI/libpni.dylib" ]]; then
-    echo "missing $FW_PNI, run ./make-ios-pni.sh first (build with the same SDK_NAME/IOS_SDK/MIN_IOS_VERSION)"
     exit 1
 fi
 
@@ -229,7 +217,6 @@ xcrun clang -std=gnu99 -O2 \
     -I "$SHIM_DIR" \
     -I "$LIBAE" \
     -I "$GENERATED_PATH" \
-    -L "$FW_PNI" -lpni \
     -install_name "@rpath/$FW/$EXEC" \
     io_vproxy_vfd_posix_GeneralPosix.c \
     $LIBAE/ae.c $LIBAE/anet.c $LIBAE/zmalloc.c $LIBAE/monotonic.c \

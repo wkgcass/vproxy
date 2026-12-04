@@ -1,0 +1,28 @@
+diff --git a/quiche/src/tls/mod.rs b/quiche/src/tls/mod.rs
+index f120e1a..aff9aee 100644
+--- a/quiche/src/tls/mod.rs
++++ b/quiche/src/tls/mod.rs
+@@ -460,6 +460,12 @@ impl Handshake {
+ 
+     pub fn set_host_name(&mut self, name: &str) -> Result<()> {
+         let cstr = ffi::CString::new(name).map_err(|_| Error::TlsFail)?;
++        if name.parse::<std::net::IpAddr>().is_ok() {
++            let param = unsafe { SSL_get0_param(self.as_mut_ptr()) };
++            return map_result(unsafe {
++                X509_VERIFY_PARAM_set1_ip_asc(param, cstr.as_ptr())
++            });
++        }
+         let rc =
+             unsafe { SSL_set_tlsext_host_name(self.as_mut_ptr(), cstr.as_ptr()) };
+         self.map_result_ssl(rc)?;
+@@ -1241,6 +1247,10 @@ extern "C" {
+         param: *mut X509_VERIFY_PARAM, name: *const c_char, namelen: usize,
+     ) -> c_int;
+ 
++    fn X509_VERIFY_PARAM_set1_ip_asc(
++        param: *mut X509_VERIFY_PARAM, ipasc: *const c_char,
++    ) -> c_int;
++
+     // X509_STORE
+     #[cfg(windows)]
+     fn X509_STORE_add_cert(ctx: *mut X509_STORE, x: *mut X509) -> c_int;

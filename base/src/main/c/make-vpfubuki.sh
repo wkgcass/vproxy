@@ -4,6 +4,7 @@ os=`uname`
 
 target="vpfubuki"
 include_platform_dir=""
+link="-lc"
 
 if [[ "Linux" == "$os" ]]
 then
@@ -16,6 +17,7 @@ then
 else
 	target="$target.dll"
 	include_platform_dir="win32"
+	link="-lucrt"
 fi
 
 rm -f "$target"
@@ -31,6 +33,6 @@ gcc -std=gnu99 -O2 \
     $GCC_OPTS \
     -I "$GENERATED_PATH" \
     -L . \
-    -shared -Werror -lc -lpthread -lpni -fPIC \
+    -shared -Werror $link -lpthread -lpni -fPIC \
     $GENERATED_PATH/io_vproxy_fubuki_FubukiUpcall.c \
     -o "$target"

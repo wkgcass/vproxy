@@ -51,13 +51,18 @@ fi
 echo_line "init the project"
 make init
 
+echo_line "build the compile image with the pinned quiche toolchain"
+make compile-image
+
 echo_line "building ..."
 make clean native
 
 echo_line "copy artifacts to checkout directory"
 set +e
 set -x
-cp `find . -name '*.so'` "$chkdir"
-cp `find . -name '*.dylib'` "$chkdir"
-cp `find . -name '*.dll'` "$chkdir"
+cp base/src/main/c/*.so base/src/main/c/*.dylib base/src/main/c/*.dll "$chkdir"
+cp submodules/vpxdp/*.so "$chkdir"
+cp submodules/vpxdp/submodules/xdp-tools/lib/libxdp/*.so* "$chkdir"
+cp submodules/fubuki/target/release/*.so submodules/fubuki/target/release/*.dylib submodules/fubuki/target/release/*.dll "$chkdir"
+cp build/quiche/*/licenses/* "$chkdir"
 exit 0

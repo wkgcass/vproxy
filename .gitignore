@@ -77,9 +77,6 @@ test/src/test/java/io/vproxy/test/gen/packetfilters/*.java
 # local test configs (may contain credentials), see *.conf.example
 /misc/local-tcp-test/*.conf
 
-# some submodules but not tracked with gitsubmodule
-submodules/msquic/
-
 # cargo build cache
 /cargo-cache/git/*
 /cargo-cache/registry/*
