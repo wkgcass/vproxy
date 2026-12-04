@@ -73,14 +73,10 @@ public class TestCertKey {
 
     @Test
     public void unsupportedPkcs8AlgorithmIsRejected() throws Exception {
-        var dir = temporaryFolder.newFolder("unsupported-algorithm").toPath();
-        var key = dir.resolve("ed25519.key");
-        var cert = dir.resolve("ed25519.crt");
-        var process = new ProcessBuilder("openssl", "req", "-x509", "-newkey", "ed25519", "-nodes",
-            "-subj", "/CN=localhost", "-keyout", key.toString(), "-out", cert.toString()).start();
-        assertEquals(new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8), 0, process.waitFor());
+        var cert = Files.readString(Path.of(fixture("ed25519.crt")));
+        var key = Files.readString(Path.of(fixture("ed25519.key")));
         try {
-            new CertKey("ed25519", new String[]{Files.readString(cert)}, Files.readString(key)).validate();
+            new CertKey("ed25519", new String[]{cert}, key).validate();
             fail("expected an unsupported leaf algorithm");
         } catch (InvalidKeyException expected) {
             assertTrue(expected.getMessage().contains("unsupported leaf public key algorithm"));

@@ -2,8 +2,11 @@ package io.vproxy.test.tool;
 
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
+import java.net.ServerSocket;
 import java.net.SocketException;
+import java.io.IOException;
 import java.util.Enumeration;
 
 public class CaseUtils {
@@ -24,8 +27,12 @@ public class CaseUtils {
             while (ips.hasMoreElements()) {
                 InetAddress addr = ips.nextElement();
                 if (addr instanceof Inet4Address && !addr.getHostAddress().equals("127.0.0.1")) {
-                    address = addr.getHostAddress();
-                    break out;
+                    try (var socket = new ServerSocket()) {
+                        socket.bind(new InetSocketAddress(addr, 0));
+                        address = addr.getHostAddress();
+                        break out;
+                    } catch (IOException ignore) {
+                    }
                 }
             }
         }

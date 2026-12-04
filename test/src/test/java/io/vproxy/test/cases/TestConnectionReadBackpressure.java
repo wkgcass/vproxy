@@ -90,6 +90,9 @@ public class TestConnectionReadBackpressure {
         boolean completedConnect;
         boolean holdPlaintext;
         Fixture(boolean wrapped, boolean connecting, boolean pendingOutput) throws Exception {
+            this(wrapped, connecting, pendingOutput, false);
+        }
+        Fixture(boolean wrapped, boolean connecting, boolean pendingOutput, boolean rejectReadBeforeConnect) throws Exception {
             // Registration on a stopped loop can run immediately. Use the
             // fixture clock before creating its idle timeout, not wall time.
             Config.currentTimestamp = clock.currentTimeMillis();
@@ -100,10 +103,20 @@ public class TestConnectionReadBackpressure {
                 public boolean isConnected() { return !connecting || completedConnect; }
                 public boolean finishConnect() { completedConnect = true; return true; }
                 public void onRegister() {
-                    super.onRegister(); loop.selector.registerVirtualWritable(this);
+                    super.onRegister();
+                    loop.selector.registerVirtualWritable(this);
+                    if (rejectReadBeforeConnect) loop.selector.registerVirtualReadable(this);
                 }
                 public void onRemove() {
-                    super.onRemove(); loop.selector.removeVirtualWritable(this);
+                    super.onRemove();
+                    loop.selector.removeVirtualWritable(this);
+                    if (rejectReadBeforeConnect) loop.selector.removeVirtualReadable(this);
+                }
+                public int read(ByteBuffer dst) throws IOException {
+                    if (rejectReadBeforeConnect && !completedConnect) {
+                        throw new IOException("not connected");
+                    }
+                    return super.read(dst);
                 }
                 public int write(ByteBuffer src) {
                     int n = src.remaining();
@@ -258,6 +271,51 @@ public class TestConnectionReadBackpressure {
             assertEquals("no transport progress must not reset timeout", 1, f.exceptions);
             assertTrue(f.lastException instanceof java.net.SocketTimeoutException);
             assertEquals(0, f.remoteClosed);
+        }
+    }
+    @Test public void initialConnectCompletesBeforeSimultaneousRead() throws Exception {
+        try (var f = new Fixture(false, true, false, true)) {
+            f.loop.onePoll();
+            assertEquals(1, f.connected);
+            assertEquals(0, f.exceptions);
+            assertTrue(f.completedConnect);
+            assertFalse(f.conn.isClosed());
+        }
+    }
+    @Test public void removedChannelInConnectedSkipsSameRoundReadable() throws Exception {
+        try (var f = new Fixture(false, true, false, false)) {
+            var readCount = new int[]{0};
+            var connectedCount = new int[]{0};
+            io.vproxy.vfd.SocketFD fd = new TestConnectionInput(f.loop, f.clock, 16) {
+                public boolean isConnected() { return false; }
+                public boolean finishConnect() { return true; }
+                public void onRegister() {
+                    super.onRegister();
+                    f.loop.selector.registerVirtualWritable(this);
+                    f.loop.selector.registerVirtualReadable(this);
+                }
+                public void onRemove() {
+                    super.onRemove();
+                    f.loop.selector.removeVirtualWritable(this);
+                    f.loop.selector.removeVirtualReadable(this);
+                }
+            };
+            f.loop.add(fd, EventSet.readwrite(), null, new io.vproxy.base.selector.Handler<>() {
+                public void accept(io.vproxy.base.selector.HandlerContext<io.vproxy.vfd.SocketFD> ctx) {}
+                public void connected(io.vproxy.base.selector.HandlerContext<io.vproxy.vfd.SocketFD> ctx) {
+                    ++connectedCount[0];
+                    ctx.remove();
+                }
+                public void readable(io.vproxy.base.selector.HandlerContext<io.vproxy.vfd.SocketFD> ctx) {
+                    ++readCount[0];
+                }
+                public void writable(io.vproxy.base.selector.HandlerContext<io.vproxy.vfd.SocketFD> ctx) {}
+                public void removed(io.vproxy.base.selector.HandlerContext<io.vproxy.vfd.SocketFD> ctx) {}
+            });
+            f.loop.onePoll();
+            assertEquals(1, connectedCount[0]);
+            assertEquals("detached channel must not receive readable in the same round", 0, readCount[0]);
+            fd.close();
         }
     }
     @Test public void successfulConnectUsesIdleDeadlineWhenConnectTimerRunsLate() throws Exception {

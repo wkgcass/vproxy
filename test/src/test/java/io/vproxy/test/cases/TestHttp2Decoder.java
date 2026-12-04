@@ -651,7 +651,7 @@ public class TestHttp2Decoder {
     }
 
     @SuppressWarnings("deprecation")
-    @Test
+    @Test(timeout = 30_000)
     public void server() throws Throwable {
         BlockCallback<Void, Throwable> serverCB = new BlockCallback<>();
 
@@ -769,11 +769,20 @@ public class TestHttp2Decoder {
                 }
             });
         });
-        netServer.listen(myListenPort);
+        BlockCallback<Void, Throwable> listenCB = new BlockCallback<>();
+        netServer.listen(myListenPort, r -> {
+            if (r.succeeded()) {
+                listenCB.succeeded();
+            } else {
+                listenCB.failed(r.cause());
+            }
+        });
+        listenCB.block();
 
         BlockCallback<String, Throwable> pushCB = new BlockCallback<>();
         BlockCallback<String, Throwable> normalCB = new BlockCallback<>();
         var req = httpClient.get(myListenPort, "127.0.0.1", "/xyz");
+        req.exceptionHandler(serverCB::failed);
         req.pushHandler(pReq -> pReq.handler(resp -> resp.bodyHandler(body -> pushCB.succeeded(body.toString()))));
         req.handler(resp -> resp.bodyHandler(body -> normalCB.succeeded(body.toString()))).end();
 

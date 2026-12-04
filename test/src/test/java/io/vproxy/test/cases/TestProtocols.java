@@ -1,5 +1,6 @@
 package io.vproxy.test.cases;
 
+import com.alibaba.dubbo.common.utils.NetUtils;
 import com.alibaba.dubbo.config.*;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
@@ -44,6 +45,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.HashSet;
@@ -55,7 +57,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 public class TestProtocols {
-    private static final int lbPort = 7890;
+    private int lbPort;
     private static final int port1 = 17891;
     private static final int port2 = 17892;
 
@@ -108,9 +110,10 @@ public class TestProtocols {
 
     private void initLb(String protocol) throws Exception {
         lb = new TcpLB(
-            "tl0", elg, elg, new IPPort("0.0.0.0", lbPort), ups, 10000, 16384, 16384, protocol, null, null, SecurityGroup.allowAll()
+            "tl0", elg, elg, new IPPort("0.0.0.0", 0), ups, 10000, 16384, 16384, protocol, null, null, SecurityGroup.allowAll()
         );
         lb.start();
+        lbPort = lb.servers.keySet().stream().findFirst().orElseThrow().bind.getPort();
         Thread.sleep(500); // wait for a while to ensure it's listening
     }
 
@@ -119,9 +122,10 @@ public class TestProtocols {
         ServerGroup sg = new ServerGroup("dubboSg", elg, new HealthCheckConfig(1000, 10000, 1, 3), Method.wrr);
         ups.add(sg, 10);
         lb = new TcpLB(
-            "tl0", elg, elg, new IPPort("0.0.0.0", lbPort), ups, 10000, 16384, 16384, "dubbo", null, null, SecurityGroup.allowAll()
+            "tl0", elg, elg, new IPPort("0.0.0.0", 0), ups, 10000, 16384, 16384, "dubbo", null, null, SecurityGroup.allowAll()
         );
         lb.start();
+        lbPort = lb.servers.keySet().stream().findFirst().orElseThrow().bind.getPort();
         sg.add("svr3", new IPPort(IP.from("127.0.0.1"), port3dubbo), 10);
         sg.add("svr4", new IPPort(IP.from("127.0.0.1"), port4dubbo), 10);
         Thread.sleep(500); // wait for a while to ensure it's listening
@@ -486,30 +490,39 @@ public class TestProtocols {
         initDubboLb();
 
         // client
-        ReferenceConfig<GreetingsService> reference = new ReferenceConfig<>();
-        reference.setUrl("dubbo://127.0.0.1:" + lbPort);
-        reference.setApplication(new ApplicationConfig("client"));
-        reference.setInterface(GreetingsService.class);
-        GreetingsService greetingsService = reference.get();
+        var localAddressField = NetUtils.class.getDeclaredField("LOCAL_ADDRESS");
+        localAddressField.setAccessible(true);
+        var previousLocalAddress = localAddressField.get(null);
+        // Dubbo 2.6.6 replaces loopback destinations with its auto-detected address.
+        localAddressField.set(null, InetAddress.getLoopbackAddress());
+        try {
+            ReferenceConfig<GreetingsService> reference = new ReferenceConfig<>();
+            reference.setUrl("dubbo://127.0.0.1:" + lbPort);
+            reference.setApplication(new ApplicationConfig("client"));
+            reference.setInterface(GreetingsService.class);
+            GreetingsService greetingsService = reference.get();
 
-        // requests
-        int resp1 = 0;
-        int resp2 = 0;
-        for (int i = 0; i < 10; ++i) {
-            String result = greetingsService.sayHi("req" + i);
-            String[] arr = result.split("/");
-            assertEquals("req" + i, arr[0]);
-            assertTrue(arr[1].equals("" + port3dubbo) || arr[1].equals("" + port4dubbo));
-            if (arr[1].equals("" + port3dubbo)) {
-                ++resp1;
-            } else {
-                ++resp2;
+            // requests
+            int resp1 = 0;
+            int resp2 = 0;
+            for (int i = 0; i < 10; ++i) {
+                String result = greetingsService.sayHi("req" + i);
+                String[] arr = result.split("/");
+                assertEquals("req" + i, arr[0]);
+                assertTrue(arr[1].equals("" + port3dubbo) || arr[1].equals("" + port4dubbo));
+                if (arr[1].equals("" + port3dubbo)) {
+                    ++resp1;
+                } else {
+                    ++resp2;
+                }
             }
-        }
 
-        // check
-        assertEquals(5, resp1);
-        assertEquals(5, resp2);
+            // check
+            assertEquals(5, resp1);
+            assertEquals(5, resp2);
+        } finally {
+            localAddressField.set(null, previousLocalAddress);
+        }
     }
 
     @SuppressWarnings("deprecation")
