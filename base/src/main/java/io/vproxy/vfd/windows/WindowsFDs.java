@@ -15,6 +15,7 @@ public class WindowsFDs implements FDs, FDsWithTap, FDsWithOpts {
     private final Posix posix;
 
     public WindowsFDs() {
+        Utils.loadDynamicLibrary("pni");
         String lib = "vfdwindows";
         try {
             Utils.loadDynamicLibrary(lib);

@@ -3,18 +3,44 @@
 #include "exception.h"
 #include "io_vproxy_vfd_windows_WindowsNative.h"
 
+static LPFN_ACCEPTEX AcceptExPtr;
 static LPFN_CONNECTEX ConnectExPtr;
+
+static inline LPFN_ACCEPTEX GetAcceptEx() {
+    if (AcceptExPtr != NULL) {
+        return AcceptExPtr;
+    }
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) {
+        return NULL;
+    }
+    GUID guid = WSAID_ACCEPTEX;
+    int numBytes = 0;
+    LPFN_ACCEPTEX ptr = NULL;
+    if (WSAIoctl(s, SIO_GET_EXTENSION_FUNCTION_POINTER, &guid, sizeof(guid),
+                 &ptr, sizeof(ptr), (LPDWORD)&numBytes, NULL, NULL) == 0) {
+        AcceptExPtr = ptr;
+    }
+    closesocket(s);
+    return AcceptExPtr;
+}
 
 static inline LPFN_CONNECTEX GetConnectEx() {
     if (ConnectExPtr != NULL) {
         return ConnectExPtr;
     }
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) {
+        return NULL;
+    }
     GUID guid = WSAID_CONNECTEX;
     int numBytes = 0;
-    WSAIoctl(s, SIO_GET_EXTENSION_FUNCTION_POINTER, &guid, sizeof(guid),
-             &ConnectExPtr, sizeof(ConnectExPtr), (LPDWORD)&numBytes, NULL, NULL);
-    // should succeed
+    LPFN_CONNECTEX ptr = NULL;
+    if (WSAIoctl(s, SIO_GET_EXTENSION_FUNCTION_POINTER, &guid, sizeof(guid),
+                 &ptr, sizeof(ptr), (LPDWORD)&numBytes, NULL, NULL) == 0) {
+        ConnectExPtr = ptr;
+    }
+    closesocket(s);
     return ConnectExPtr;
 }
 

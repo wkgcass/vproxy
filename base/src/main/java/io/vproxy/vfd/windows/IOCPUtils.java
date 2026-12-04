@@ -19,6 +19,7 @@ public class IOCPUtils {
     }
 
     public static final int VPROXY_CTX_TYPE = 0xFF0A;
+    static final int STATUS_PORT_UNREACHABLE = 0xc000023f;
     public static SOCKET INVALID_HANDLE = new SOCKET(MemorySegment.ofAddress(-1));
 
     public static int getContextType(Overlapped overlapped) {
@@ -95,10 +96,30 @@ public class IOCPUtils {
         return ctx;
     }
 
+    @SuppressWarnings("unchecked")
+    public static void releaseSendContext(VIOContext ctx) {
+        if (ctx == null) {
+            return;
+        }
+        var ref = ctx.getRef();
+        if (ref == null) {
+            return;
+        }
+        var tuple = (Tuple<Allocator, WinSocket>) ref.getRef();
+        ref.close();
+        if (tuple != null && tuple.left != null) {
+            tuple.left.close();
+        }
+    }
+
     public static String convertNTStatusToString(long ntstatus) {
-        if (ntstatus == 0xc000020dL) {
+        long code = ntstatus & 0xffffffffL;
+        if (code == 0xc000020dL) {
             return "Connection reset";
         }
-        return "Unexpected NTSTATUS: " + Long.toHexString(ntstatus);
+        if (code == (STATUS_PORT_UNREACHABLE & 0xffffffffL)) {
+            return "Port unreachable";
+        }
+        return "Unexpected NTSTATUS: " + Long.toHexString(code);
     }
 }

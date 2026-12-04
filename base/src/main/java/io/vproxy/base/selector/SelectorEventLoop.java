@@ -16,7 +16,6 @@ import io.vproxy.base.util.promise.Promise;
 import io.vproxy.base.util.thread.VProxyThread;
 import io.vproxy.base.util.time.TimeQueue;
 import io.vproxy.vfd.*;
-import io.vproxy.vfd.posix.AEFiredExtra;
 
 import java.io.IOException;
 import java.nio.channels.CancelledKeyException;
@@ -74,10 +73,10 @@ public class SelectorEventLoop implements AutoCloseable {
     // these locks are a little tricky
     // see comments in loop() and close()
     private final Lock CLOSE_LOCK;
+    private volatile boolean closing = false;
     private List<Tuple<FD, RegisterData>> THE_KEY_SET_BEFORE_SELECTOR_CLOSE;
 
     private BeforePollCallback beforePollCallback = null;
-    private AfterPollCallback afterPollCallback = null;
     private FinalizerCallback finalizerCallback = null;
 
     public static final class InitOptions {
@@ -229,6 +228,20 @@ public class SelectorEventLoop implements AutoCloseable {
                 } // else the channel is closed in another fd handler and removed from loop, this is ok and no need to report
             } else {
                 EventSet readyOps = key.ready();
+                boolean initialConnect = readyOps.have(Event.WRITABLE)
+                    && channel instanceof SocketFD && !registerData.connected;
+                if (initialConnect) {
+                    assert Logger.lowLevelDebug("firing connected for " + channel);
+                    registerData.connected = true;
+                    try {
+                        handler.connected(ctxReuse0);
+                    } catch (Throwable t) {
+                        Logger.error(LogType.IMPROPER_USE, "the connected callback got exception", t);
+                    }
+                    if (!selector.isOpen() || !channel.isOpen() || !selector.isRegistered(channel)) {
+                        continue;
+                    }
+                }
                 // handle read first because it's most likely to happen
                 if (readyOps.have(Event.READABLE)) {
                     assert Logger.lowLevelDebug("firing readable for " + channel);
@@ -246,24 +259,18 @@ public class SelectorEventLoop implements AutoCloseable {
                             Logger.error(LogType.IMPROPER_USE, "the readable callback got exception", t);
                         }
                     }
+                    if (!selector.isOpen() || !channel.isOpen() || !selector.isRegistered(channel)) {
+                        continue;
+                    }
                 }
                 // read and write may happen in the same loop round
-                if (readyOps.have(Event.WRITABLE)) {
+                if (readyOps.have(Event.WRITABLE) && !initialConnect) {
                     assert Logger.lowLevelDebug("firing writable for " + channel);
-                    if (channel instanceof SocketFD) {
-                        if (registerData.connected) {
-                            try {
-                                handler.writable(ctxReuse0);
-                            } catch (Throwable t) {
-                                Logger.error(LogType.IMPROPER_USE, "the writable callback got exception", t);
-                            }
-                        } else {
-                            registerData.connected = true;
-                            try {
-                                handler.connected(ctxReuse0);
-                            } catch (Throwable t) {
-                                Logger.error(LogType.IMPROPER_USE, "the connected callback got exception", t);
-                            }
+                    if (channel instanceof SocketFD || channel instanceof DatagramFD) {
+                        try {
+                            handler.writable(ctxReuse0);
+                        } catch (Throwable t) {
+                            Logger.error(LogType.IMPROPER_USE, "the writable callback got exception", t);
                         }
                     }
                 }
@@ -272,10 +279,12 @@ public class SelectorEventLoop implements AutoCloseable {
     }
 
     private void release() {
-        for (Tuple<FD, RegisterData> tuple : THE_KEY_SET_BEFORE_SELECTOR_CLOSE) {
-            FD channel = tuple.left;
-            RegisterData att = tuple.right;
-            triggerRemovedCallback(channel, att);
+        if (THE_KEY_SET_BEFORE_SELECTOR_CLOSE != null) {
+            for (Tuple<FD, RegisterData> tuple : THE_KEY_SET_BEFORE_SELECTOR_CLOSE) {
+                FD channel = tuple.left;
+                RegisterData att = tuple.right;
+                triggerRemovedCallback(channel, att);
+            }
         }
         runFinalizer();
     }
@@ -304,7 +313,7 @@ public class SelectorEventLoop implements AutoCloseable {
             // and it's also ok to let the operator wait for some time
             // since closing the loop is considered as expansive and dangerous
 
-            if (!selector.isOpen())
+            if (closing || !selector.isOpen())
                 return -1; // break if it's closed
 
             // handle some non select events
@@ -313,8 +322,14 @@ public class SelectorEventLoop implements AutoCloseable {
         }
         // here we do not lock select()
         // let close() have chance to run
+        if (closing) {
+            return -1;
+        }
 
         int maxSleepMillis = runBeforePoll();
+        if (closing) {
+            return -1;
+        }
 
         final Collection<SelectedEntry> selected;
         try {
@@ -341,18 +356,13 @@ public class SelectorEventLoop implements AutoCloseable {
             return 0;
         }
 
-        if (runAfterPoll()) {
-            Logger.warn(LogType.ALERT, "event loop terminates because afterPoll callback returns true");
-            return -1;
-        }
-
         // here we lock again
         // because we need to handle something
         // and at this time the selector might be closed
         //noinspection unused
         try (var unused = CLOSE_LOCK.lock()) {
 
-            if (!selector.isOpen())
+            if (closing || !selector.isOpen())
                 return -1; // break if it's closed
 
             if (!selected.isEmpty()) {
@@ -385,14 +395,22 @@ public class SelectorEventLoop implements AutoCloseable {
         }
 
         // set thread
-        runningThread = Thread.currentThread();
+        //noinspection unused
+        try (var unused = CLOSE_LOCK.lock()) {
+            runningThread = Thread.currentThread();
+        }
         GlobalInspection.getInstance().registerSelectorEventLoop(this);
         VProxyThread.current().loop = this;
         // run
-        while (selector.isOpen()) {
+        while (!closing && selector.isOpen()) {
             if (-1 == onePoll()) {
                 break;
             }
+        }
+        try {
+            closeSelectorLocked();
+        } catch (IOException e) {
+            Logger.error(LogType.SYS_ERROR, "closing selector failed", e);
         }
         GlobalInspection.getInstance().deregisterSelectorEventLoop(this);
         runningThread = null; // it's not running now, set to null
@@ -610,21 +628,15 @@ public class SelectorEventLoop implements AutoCloseable {
 
     @ThreadSafe
     public boolean isClosed() {
-        return !selector.isOpen();
+        return closing || !selector.isOpen();
     }
 
-    @Override
-    @Blocking
-    // wait until it's actually closed if closing on a non event loop thread
-    @ThreadSafe
-    public void close() throws IOException {
-        Thread runningThread = this.runningThread; // get the thread, which will be joined later
-        // we don't check whether the thread exists (i.e. we don't check whether the loop is running)
-        // just shut down all keys and close the selector
-        // the nio lib will raise error if it's already closed
-
+    private void closeSelectorLocked() throws IOException {
         //noinspection unused
         try (var unused = CLOSE_LOCK.lock()) {
+            if (!selector.isOpen()) {
+                return;
+            }
             Collection<RegisterEntry> keys = selector.entries();
             while (true) {
                 THE_KEY_SET_BEFORE_SELECTOR_CLOSE = new ArrayList<>(keys.size() + channelsToBeRegisteredStep1.size() + channelsToBeRegisteredStep2.size());
@@ -638,10 +650,6 @@ public class SelectorEventLoop implements AutoCloseable {
                     // we simply catch the exception and re-try
                     continue;
                 }
-                // i believe there's no need to set a `closed` flag
-                // because the copy is very fast
-                // and usually we don't close a event loop
-                // re-try would be just fine
                 break;
             }
             AddFdData add;
@@ -653,16 +661,34 @@ public class SelectorEventLoop implements AutoCloseable {
             }
             selector.close();
         }
-        // wakeup();
-        // we do not need to wakeup manually, the selector.close does this for us
+    }
 
-        if (runningThread != null && runningThread != Thread.currentThread()) {
+    @Override
+    @Blocking
+    // wait until it's actually closed if closing on a non event loop thread
+    @ThreadSafe
+    public void close() throws IOException {
+        Thread runningThread;
+        //noinspection unused
+        try (var unused = CLOSE_LOCK.lock()) {
+            closing = true;
+            runningThread = this.runningThread;
+            if (runningThread == null || runningThread == Thread.currentThread()) {
+                closeSelectorLocked();
+                return;
+            }
             try {
-                runningThread.join();
-            } catch (InterruptedException ignore) {
-                // ignore, we don't care
+                selector.wakeup();
+            } catch (ClosedSelectorException ignore) {
             }
         }
+
+        try {
+            runningThread.join();
+        } catch (InterruptedException ignore) {
+            // ignore, we don't care
+        }
+        closeSelectorLocked();
     }
 
     public void copyChannels(Collection<FDInspection> coll, Runnable cb) {
@@ -689,27 +715,6 @@ public class SelectorEventLoop implements AutoCloseable {
 
     public void setBeforePoll(BeforePollCallback cb) {
         beforePollCallback = cb;
-    }
-
-    public interface AfterPollCallback {
-        /**
-         * @return true to break, false to continue
-         */
-        boolean run(int num, AEFiredExtra.Array array);
-    }
-
-    private boolean runAfterPoll() {
-        var afterPollCallback = this.afterPollCallback;
-        if (afterPollCallback == null)
-            return false;
-        var selector = this.selector.getSelector();
-        var num = selector.getFiredExtraNum();
-        var arr = selector.getFiredExtra();
-        return afterPollCallback.run(num, arr);
-    }
-
-    public void setAfterPoll(AfterPollCallback cb) {
-        afterPollCallback = cb;
     }
 
     public interface FinalizerCallback {

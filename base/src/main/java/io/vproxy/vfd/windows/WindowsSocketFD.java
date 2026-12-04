@@ -26,7 +26,7 @@ public class WindowsSocketFD extends WindowsInetNetworkFD implements SocketFD {
         checkFD();
         checkConnected();
         checkNotClosed();
-        windows.wsaSendDisconnect(socket);
+        windows.shutdownOutput(socket);
     }
 
     @Override
@@ -36,6 +36,7 @@ public class WindowsSocketFD extends WindowsInetNetworkFD implements SocketFD {
         if (!canBeConnected) {
             throw new IOException("not connected yet");
         }
+        windows.updateConnectContext(socket);
         connected = true;
         deliverReadOperation();
         return true;

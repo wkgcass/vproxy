@@ -1,7 +1,6 @@
 package io.vproxy.vfd;
 
 import io.vproxy.base.util.objectpool.GarbageFree;
-import io.vproxy.vfd.posix.AEFiredExtra;
 
 import java.io.Closeable;
 import java.io.IOException;
@@ -35,12 +34,4 @@ public interface FDSelector extends Closeable {
     Object attachment(FD fd);
 
     Collection<RegisterEntry> entries();
-
-    default int getFiredExtraNum() {
-        return 0;
-    }
-
-    default AEFiredExtra.Array getFiredExtra() {
-        return null;
-    }
 }

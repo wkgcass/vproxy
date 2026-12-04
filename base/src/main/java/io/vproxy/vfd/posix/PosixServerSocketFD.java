@@ -48,5 +48,9 @@ public class PosixServerSocketFD extends PosixFD implements ServerSocketFD {
             throw new IOException("unknown l3addr " + l4addr.getAddress());
         }
         this.local = l4addr;
+        if (port == 0) {
+            this.local = (l4addr.getAddress() instanceof IPv4
+                ? posix.getIPv4Local(fd) : posix.getIPv6Local(fd)).toIPPort();
+        }
     }
 }

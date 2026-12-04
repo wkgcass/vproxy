@@ -30,6 +30,7 @@ public class WindowsDatagramFD extends WindowsInetNetworkFD implements DatagramF
     @Override
     protected void doRecv() throws IOException {
         if (bond) {
+            socket.recvContext.setAddrLen((int) SockaddrStorage.LAYOUT.byteSize());
             windows.wsaRecvFrom(socket);
         } else {
             super.doRecv();
@@ -45,6 +46,17 @@ public class WindowsDatagramFD extends WindowsInetNetworkFD implements DatagramF
             var ipv6 = ((IPv6) l4addr.getAddress()).formatToIPStringWithoutBrackets();
             posix.connectIPv6((int) socket.fd.MEMORY.address(), ipv6, l4addr.getPort());
         }
+    }
+
+    @Override
+    protected void ioError(VIOContext ctx, int ntstatus) {
+        if (bond && ctx.MEMORY.address() == socket.recvContext.MEMORY.address() &&
+            ntstatus == IOCPUtils.STATUS_PORT_UNREACHABLE) {
+            clearReadable();
+            deliverReadOperation();
+            return;
+        }
+        super.ioError(ctx, ntstatus);
     }
 
     @Override
@@ -97,6 +109,10 @@ public class WindowsDatagramFD extends WindowsInetNetworkFD implements DatagramF
 
         socket.localAddress = l4addr;
         bond = true;
+        if (port == 0) {
+            socket.localAddress = null;
+            socket.getLocalAddress(ipv4);
+        }
         deliverReadOperation();
     }
 
@@ -130,7 +146,12 @@ public class WindowsDatagramFD extends WindowsInetNetworkFD implements DatagramF
         int len = buf.limit() - buf.position();
 
         var ctx = IOCPUtils.buildContextForSendingDatagramPacket(socket, buf);
-        windows.wsaSendTo(socket, ctx, remote);
+        try {
+            windows.wsaSendTo(socket, ctx, remote);
+        } catch (Throwable t) {
+            IOCPUtils.releaseSendContext(ctx);
+            throw t;
+        }
 
         return len;
     }
@@ -139,6 +160,7 @@ public class WindowsDatagramFD extends WindowsInetNetworkFD implements DatagramF
     public IPPort receive(ByteBuffer buf) throws IOException {
         checkFD();
         checkNotClosed();
+        checkError();
         if (!bond) {
             throw new IOException("not bond");
         }
