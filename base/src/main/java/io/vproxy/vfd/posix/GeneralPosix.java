@@ -46,12 +46,6 @@ public class GeneralPosix implements Posix {
     }
 
     @Override
-    public MemorySegment aeGetFiredExtra(long ae) {
-        return PosixNative.get().aeGetFiredExtra(VProxyThread.current().getEnv(),
-            ae);
-    }
-
-    @Override
     public long aeCreateEventLoop(int setsize, int epfd, boolean preferPoll) throws IOException {
         return PosixNative.get().aeCreateEventLoop(VProxyThread.current().getEnv(),
             setsize, epfd, preferPoll);
@@ -66,12 +60,6 @@ public class GeneralPosix implements Posix {
     @Override
     public int aeApiPollNow(long ae) throws IOException {
         return PosixNative.get().aeApiPollNow(VProxyThread.current().getEnv(),
-            ae);
-    }
-
-    @Override
-    public int aeGetFiredExtraNum(long ae) {
-        return PosixNative.get().aeGetFiredExtraNum(VProxyThread.current().getEnv(),
             ae);
     }
 

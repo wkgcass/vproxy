@@ -138,6 +138,10 @@ public class WinSocket {
         listenSocket = null;
     }
 
+    public void updateConnectContext() throws IOException {
+        WindowsNative.get().updateConnectContext(VProxyThread.current().getEnv(), fd);
+    }
+
     WinIOCP getIocp() {
         var iocp = this.iocp;
         if (iocp == null) {

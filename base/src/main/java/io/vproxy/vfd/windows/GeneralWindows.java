@@ -5,6 +5,7 @@ import io.vproxy.pni.Allocator;
 import io.vproxy.pni.PNIString;
 import io.vproxy.vfd.IPPort;
 import io.vproxy.vfd.IPv4;
+import io.vproxy.vfd.IPv6;
 import io.vproxy.vfd.posix.SocketAddressIPv4;
 import io.vproxy.vfd.posix.SocketAddressIPv6;
 import io.vproxy.vfd.posix.SocketAddressUnion;
@@ -46,6 +47,11 @@ public class GeneralWindows implements Windows {
         socket.updateAcceptContext();
     }
 
+    @Override
+    public void updateConnectContext(WinSocket socket) throws IOException {
+        socket.updateConnectContext();
+    }
+
     private interface HandleSocketAddress {
         void handle(boolean v4, SocketAddressUnion un) throws IOException;
     }
@@ -60,7 +66,7 @@ public class GeneralWindows implements Windows {
                 un.getV4().setPort((short) ipport.getPort());
             } else {
                 v4 = false;
-                un.getV6().setIp(ipport.getAddress().formatToIPString());
+                un.getV6().setIp(((IPv6) ipport.getAddress()).formatToIPStringWithoutBrackets());
                 un.getV6().setPort((short) ipport.getPort());
             }
             f.handle(v4, un);
@@ -173,6 +179,11 @@ public class GeneralWindows implements Windows {
     @Override
     public void wsaSendDisconnect(WinSocket socket) throws IOException {
         WindowsNative.get().wsaSendDisconnect(VProxyThread.current().getEnv(), socket.fd);
+    }
+
+    @Override
+    public void shutdownOutput(WinSocket socket) throws IOException {
+        WindowsNative.get().shutdownOutput(VProxyThread.current().getEnv(), socket.fd);
     }
 
     @Override

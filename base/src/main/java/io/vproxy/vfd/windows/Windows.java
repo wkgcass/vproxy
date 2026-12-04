@@ -16,6 +16,8 @@ public interface Windows {
 
     void updateAcceptContext(WinSocket socket) throws IOException;
 
+    void updateConnectContext(WinSocket socket) throws IOException;
+
     void tcpConnect(WinSocket socket, IPPort ipport) throws IOException;
 
     void wsaRecv(WinSocket socket) throws IOException;
@@ -35,6 +37,8 @@ public interface Windows {
     void writeFile(WinSocket socket, VIOContext ctx) throws IOException;
 
     void wsaSendDisconnect(WinSocket socket) throws IOException;
+
+    void shutdownOutput(WinSocket socket) throws IOException;
 
     IPPort convertAddress(WinSocket socket, boolean v4) throws IOException;
 }
