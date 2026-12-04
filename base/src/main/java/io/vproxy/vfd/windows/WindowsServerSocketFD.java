@@ -77,6 +77,10 @@ public class WindowsServerSocketFD extends WindowsFD implements ServerSocketFD {
         }
 
         socket.localAddress = l4addr;
+        if (l4addr.getPort() == 0) {
+            socket.localAddress = null;
+            socket.getLocalAddress(ipv4);
+        }
         deliverAccept();
     }
 

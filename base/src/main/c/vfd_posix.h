@@ -16,6 +16,7 @@
 
     #ifdef _WIN32
         #include <winsock2.h>
+        #include <ws2tcpip.h>
         #include <mswsock.h>
     #else
         #include <sys/socket.h>
@@ -67,6 +68,11 @@
         #define v_sendto      sendto
         #define v_recvfrom    recvfrom
         typedef struct sockaddr v_sockaddr;
+        #ifdef _WIN32
+            typedef int v_socklen_t;
+        #else
+            typedef socklen_t v_socklen_t;
+        #endif
 
 
     #ifndef _WIN32

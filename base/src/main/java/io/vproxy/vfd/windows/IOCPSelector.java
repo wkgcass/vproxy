@@ -5,7 +5,6 @@ import io.vproxy.base.util.LogType;
 import io.vproxy.base.util.Logger;
 import io.vproxy.pni.Allocator;
 import io.vproxy.vfd.*;
-import io.vproxy.vfd.posix.AEFiredExtra;
 import io.vproxy.vfd.posix.SelectedEntryPrototypeObjectList;
 
 import java.io.IOException;
@@ -21,8 +20,6 @@ public class IOCPSelector implements FDSelector {
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final OverlappedEntry.Array overlappedEntries = new OverlappedEntry.Array(allocator, ONE_POLL_LIMIT);
     private final List<OverlappedEntry> normalEvents = new ArrayList<>(ONE_POLL_LIMIT);
-    private final int[] extraEventsNum = {0};
-    private final AEFiredExtra.Array extraEventsNative = new AEFiredExtra.Array(allocator, ONE_POLL_LIMIT);
 
     private final SelectedEntryPrototypeObjectList selectedEntryList = new SelectedEntryPrototypeObjectList(ONE_POLL_LIMIT, SelectedEntry::new);
 
@@ -48,7 +45,7 @@ public class IOCPSelector implements FDSelector {
     @Override
     public Collection<SelectedEntry> select() throws IOException {
         int sleepMillis = preSelect(-1);
-        iocp.getQueuedCompletionStatusEx(overlappedEntries, normalEvents, extraEventsNative, extraEventsNum, ONE_POLL_LIMIT, sleepMillis, false);
+        iocp.getQueuedCompletionStatusEx(overlappedEntries, normalEvents, ONE_POLL_LIMIT, sleepMillis, false);
         return formatSelected();
     }
 
@@ -56,14 +53,14 @@ public class IOCPSelector implements FDSelector {
     public Collection<SelectedEntry> selectNow() throws IOException {
         int sleepMillis = preSelect(0);
         selectedEntryList.clear();
-        iocp.getQueuedCompletionStatusEx(overlappedEntries, normalEvents, extraEventsNative, extraEventsNum, ONE_POLL_LIMIT, sleepMillis, false);
+        iocp.getQueuedCompletionStatusEx(overlappedEntries, normalEvents, ONE_POLL_LIMIT, sleepMillis, false);
         return formatSelected();
     }
 
     @Override
     public Collection<SelectedEntry> select(long millis) throws IOException {
         int sleepMillis = preSelect(millis);
-        iocp.getQueuedCompletionStatusEx(overlappedEntries, normalEvents, extraEventsNative, extraEventsNum, ONE_POLL_LIMIT, sleepMillis, false);
+        iocp.getQueuedCompletionStatusEx(overlappedEntries, normalEvents, ONE_POLL_LIMIT, sleepMillis, false);
         return formatSelected();
     }
 
@@ -253,16 +250,6 @@ public class IOCPSelector implements FDSelector {
         }
         iocp.close();
         allocator.close();
-    }
-
-    @Override
-    public int getFiredExtraNum() {
-        return extraEventsNum[0];
-    }
-
-    @Override
-    public AEFiredExtra.Array getFiredExtra() {
-        return extraEventsNative;
     }
 
     @Override

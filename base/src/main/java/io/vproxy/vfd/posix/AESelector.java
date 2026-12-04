@@ -20,14 +20,15 @@ public class AESelector implements FDSelector {
     private final long ae;
     private final int[] pipefd; // pipefd[read][write], might be the same if using linux eventfd
     private final Att[] attachments;
-    private final DirectByteBuffer bufferForPipeFD;
-    private boolean closed = false;
+    private final DirectByteBuffer readPipeBuffer;
+    private final DirectByteBuffer writePipeBuffer;
+    private final Object pipeWriteLock = new Object();
+    private volatile boolean closed = false;
 
     private final int aeReadable;
     private final int aeWritable;
 
     private final AEFiredEvent.Array fired;
-    private final AEFiredExtra.Array firedExtra;
 
     public AESelector(Posix posix, long ae, int[] pipefd, int setsize) {
         this.posix = posix;
@@ -35,14 +36,15 @@ public class AESelector implements FDSelector {
         this.aeReadable = posix.aeReadable();
         this.aeWritable = posix.aeWritable();
         this.pipefd = pipefd;
-        bufferForPipeFD = DirectMemoryUtils.allocateDirectBuffer(8); // linux eventfd requires 8 bytes buffer
+        readPipeBuffer = DirectMemoryUtils.allocateDirectBuffer(8); // linux eventfd requires 8 bytes buffer
+        writePipeBuffer = DirectMemoryUtils.allocateDirectBuffer(8);
+        writePipeBuffer.getMemorySegment().set(ValueLayout.JAVA_LONG, 0, 1L);
         posix.aeCreateFileEvent(ae, pipefd[0], this.aeReadable);
         attachments = new Att[setsize];
         for (int i = 0; i < setsize; ++i) {
             attachments[i] = new Att();
         }
         fired = new AEFiredEvent.Array(posix.aeGetFired(ae).reinterpret(setsize * AEFiredEvent.LAYOUT.byteSize()));
-        firedExtra = new AEFiredExtra.Array(posix.aeGetFiredExtra(ae).reinterpret(setsize * AEFiredExtra.LAYOUT.byteSize()));
     }
 
     @Override
@@ -65,7 +67,7 @@ public class AESelector implements FDSelector {
         while (true) {
             int x;
             try {
-                x = posix.read(pipefd[0], bufferForPipeFD.realBuffer(), 0, 8);
+                x = posix.read(pipefd[0], readPipeBuffer.realBuffer(), 0, 8);
             } catch (IOException e) {
                 Logger.shouldNotHappen("reading from read end of pipefd failed", e);
                 break;
@@ -143,14 +145,19 @@ public class AESelector implements FDSelector {
         return handleSelectResult();
     }
 
+    private void signalLocked() throws IOException {
+        posix.write(pipefd[1], writePipeBuffer.realBuffer(), 0, 8);
+    }
+
     @Override
     public void wakeup() {
-        checkOpen();
-        bufferForPipeFD.getMemorySegment().set(ValueLayout.JAVA_LONG, 0, 1L);
-        try {
-            posix.write(pipefd[1], bufferForPipeFD.realBuffer(), 0, 8);
-        } catch (IOException e) {
-            Logger.shouldNotHappen("writing to write end of pipefd[1] failed", e);
+        synchronized (pipeWriteLock) {
+            checkOpen();
+            try {
+                signalLocked();
+            } catch (IOException e) {
+                Logger.shouldNotHappen("writing to write end of pipefd[1] failed", e);
+            }
         }
     }
 
@@ -259,25 +266,35 @@ public class AESelector implements FDSelector {
     }
 
     @Override
-    public void close() {
-        if (closed) {
-            return;
-        }
-        closed = true;
-        posix.aeDeleteEventLoop(ae);
-        if (bufferForPipeFD != null) {
-            bufferForPipeFD.clean();
-        }
-        try {
-            posix.close(pipefd[0]);
-        } catch (IOException e) {
-            Logger.shouldNotHappen("closing read end of the pipefd failed", e);
-        }
-        if (pipefd[1] != pipefd[0]) {
+    public synchronized void close() {
+        synchronized (pipeWriteLock) {
+            if (closed) {
+                return;
+            }
+            closed = true;
             try {
-                posix.close(pipefd[1]);
+                signalLocked();
             } catch (IOException e) {
-                Logger.shouldNotHappen("closing write end of the pipefd failed", e);
+                Logger.shouldNotHappen("waking up the selector for closing failed", e);
+            }
+            posix.aeDeleteEventLoop(ae);
+            if (readPipeBuffer != null) {
+                readPipeBuffer.clean();
+            }
+            if (writePipeBuffer != null) {
+                writePipeBuffer.clean();
+            }
+            try {
+                posix.close(pipefd[0]);
+            } catch (IOException e) {
+                Logger.shouldNotHappen("closing read end of the pipefd failed", e);
+            }
+            if (pipefd[1] != pipefd[0]) {
+                try {
+                    posix.close(pipefd[1]);
+                } catch (IOException e) {
+                    Logger.shouldNotHappen("closing write end of the pipefd failed", e);
+                }
             }
         }
     }
@@ -295,13 +312,5 @@ public class AESelector implements FDSelector {
             ", pipefd=" + Arrays.toString(pipefd) +
             ", closed=" + closed +
             '}';
-    }
-
-    public int getFiredExtraNum() {
-        return posix.aeGetFiredExtraNum(ae);
-    }
-
-    public AEFiredExtra.Array getFiredExtra() {
-        return firedExtra;
     }
 }

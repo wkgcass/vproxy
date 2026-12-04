@@ -335,6 +335,10 @@ public abstract class AbstractBaseVirtualSocketFD extends AbstractBaseFD impleme
         loop.runOnLoop(() -> loop.selector.removeVirtualWritable(this));
     }
 
+    protected DelegatingTargetFD getDelegatingTargetFD() {
+        return delegatingTargetFD;
+    }
+
     @Override
     public void onRegister() {
         if (readable) {

@@ -91,17 +91,6 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeGetFired
 #endif
 }
 
-JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeGetFiredExtra
-  (PNIEnv_pointer * env, int64_t aex) {
-#ifdef _WIN32
-    return throwUnsupportedOperationException(env, "windows");
-#else
-    aeEventLoop* ae = (aeEventLoop*) aex;
-    env->return_ = ae->firedExtra;
-    return 0;
-#endif
-}
-
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeApiPoll
   (PNIEnv_int* env, int64_t aex, int64_t wait) {
 #ifdef _WIN32
@@ -126,17 +115,6 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeApiPollNow
     return throwUnsupportedOperationException(env, "windows");
 #else
     return Java_io_vproxy_vfd_posix_PosixNative_aeApiPoll(env, aex, 0);
-#endif
-}
-
-JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_aeGetFiredExtraNum
-  (PNIEnv_int * env, int64_t aex) {
-#ifdef _WIN32
-    return throwUnsupportedOperationException(env, "windows");
-#else
-    aeEventLoop* ae = (aeEventLoop*) aex;
-    env->return_ = ae->firedExtraNum;
-    return 0;
 #endif
 }
 
@@ -311,10 +289,32 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_createIPv6TcpFD
     return 0;
 }
 
+#ifdef _WIN32
+static int createUdpFD(int family) {
+    SOCKET sockfd = WSASocket(family, V_SOCK_DGRAM, 0, NULL, 0, WSA_FLAG_OVERLAPPED);
+    if (sockfd == INVALID_SOCKET) {
+        SetLastError(WSAGetLastError());
+        return -1;
+    }
+    BOOL connectionReset = FALSE;
+    DWORD bytesReturned = 0;
+    if (WSAIoctl(sockfd, SIO_UDP_CONNRESET,
+                 &connectionReset, sizeof(connectionReset),
+                 NULL, 0, &bytesReturned, NULL, NULL) == SOCKET_ERROR) {
+        int error = WSAGetLastError();
+        closesocket(sockfd);
+        WSASetLastError(error);
+        SetLastError(error);
+        return -1;
+    }
+    return (int)sockfd;
+}
+#endif
+
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_createIPv4UdpFD
   (PNIEnv_int* env) {
 #ifdef _WIN32
-    int sockfd = (int) WSASocket(V_AF_INET, V_SOCK_DGRAM, 0, NULL, 0, WSA_FLAG_OVERLAPPED);
+    int sockfd = createUdpFD(V_AF_INET);
 #else
     int sockfd = v_socket(V_AF_INET, V_SOCK_DGRAM, 0);
 #endif
@@ -328,7 +328,7 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_createIPv4UdpFD
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_createIPv6UdpFD
   (PNIEnv_int* env) {
 #ifdef _WIN32
-    int sockfd6 = (int) WSASocket(V_AF_INET6, V_SOCK_DGRAM, 0, NULL, 0, WSA_FLAG_OVERLAPPED);
+    int sockfd6 = createUdpFD(V_AF_INET6);
 #else
     int sockfd6 = v_socket(V_AF_INET6, V_SOCK_DGRAM, 0);
 #endif
@@ -396,6 +396,7 @@ int j2cSockAddrIPv6(v_sockaddr_in6* name, char* fullAddrCharArray, uint16_t port
     int size = sizeof(v_sockaddr_in6);
     int res = WSAStringToAddress(fullAddrCharArray, V_AF_INET6, NULL,
                                  (LPSOCKADDR)name, &size);
+    name->sin6_port = v_htons(port);
 #else
     int res = v_inet_pton(V_AF_INET6, fullAddrCharArray, &(name->sin6_addr.s6_addr));
 #endif
@@ -537,9 +538,23 @@ int32_t handleWriteIOOperationResult(void* env, int res) {
 
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_finishConnect
   (PNIEnv_void* env, int32_t fd) {
-    byte buf[0];
-    int res = v_write(fd, 0, 0);
-    return handleWriteIOOperationResult(env, res);
+#ifdef _WIN32
+    return throwUnsupportedOperationException(env, "windows");
+#else
+    int error = 0;
+    socklen_t length = sizeof(error);
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) < 0) {
+        return throwIOExceptionBasedOnErrno(env);
+    }
+    if (error == 0) {
+        return 0;
+    }
+    errno = error;
+    if (error == ECONNREFUSED) {
+        return PNIThrowException(env, "java.net.ConnectException", strerror(error));
+    }
+    return throwIOExceptionBasedOnErrno(env);
+#endif
 }
 
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_shutdownOutput
@@ -566,20 +581,14 @@ SocketAddressIPv6_st* formatSocketAddressIPv6(void* env, v_sockaddr_in6* addr, S
     // build ip string
     char chars[40]; // 16bytes=32hex, 4hex in one group=7split, so 39 + 1(\0) is enough
     #ifdef _WIN32
-    DWORD charsLen = sizeof(chars);
-    int err = WSAAddressToString((LPSOCKADDR)addr, sizeof(v_sockaddr_in6),
-                                 NULL, chars, &charsLen);
-    if (err) {
-        throwIOExceptionBasedOnErrno(env);
-        return NULL;
-    }
+    const char* res = InetNtopA(V_AF_INET6, &(addr->sin6_addr), chars, sizeof(chars));
     #else // not _WIN32
     const char* res = v_inet_ntop(V_AF_INET6, &(addr->sin6_addr), chars, sizeof(chars));
+    #endif // _WIN32
     if (res == NULL) {
         throwIOExceptionBasedOnErrno(env);
         return NULL;
     }
-    #endif // _WIN32
     // retrieve the port
     int32_t port = v_ntohs(addr->sin6_port);
 
@@ -599,7 +608,7 @@ void formatSocketAddressUDS(v_sockaddr_un* addr, SocketAddressUDS_st* st) {
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_getIPv4Local
   (PNIEnv_SocketAddressIPv4_st* env, int32_t fd, SocketAddressIPv4_st* st) {
     v_sockaddr_in name;
-    unsigned int foo = sizeof(v_sockaddr_in);
+    v_socklen_t foo = sizeof(v_sockaddr_in);
     int res = v_getsockname(fd, (v_sockaddr*) &name, &foo);
     if (res < 0) {
         return throwIOExceptionBasedOnErrno(env);
@@ -612,7 +621,7 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_getIPv4Local
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_getIPv6Local
   (PNIEnv_SocketAddressIPv6_st* env, int32_t fd, SocketAddressIPv6_st* st) {
     v_sockaddr_in6 name;
-    unsigned int foo = sizeof(v_sockaddr_in6);
+    v_socklen_t foo = sizeof(v_sockaddr_in6);
     int res = v_getsockname(fd, (v_sockaddr*) &name, &foo);
     if (res < 0) {
         return throwIOExceptionBasedOnErrno(env);
@@ -627,7 +636,7 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_getIPv6Local
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_getIPv4Remote
   (PNIEnv_SocketAddressIPv4_st* env, int32_t fd, SocketAddressIPv4_st* result) {
     v_sockaddr_in name;
-    unsigned int foo = sizeof(v_sockaddr_in);
+    v_socklen_t foo = sizeof(v_sockaddr_in);
     int res = v_getpeername(fd, (v_sockaddr*) &name, &foo);
     if (res < 0) {
         return throwIOExceptionBasedOnErrno(env);
@@ -640,7 +649,7 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_getIPv4Remote
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_getIPv6Remote
   (PNIEnv_SocketAddressIPv6_st* env, int32_t fd, SocketAddressIPv6_st* result) {
     v_sockaddr_in6 name;
-    unsigned int foo = sizeof(v_sockaddr_in6);
+    v_socklen_t foo = sizeof(v_sockaddr_in6);
     int res = v_getpeername(fd, (v_sockaddr*) &name, &foo);
     if (res < 0) {
         return throwIOExceptionBasedOnErrno(env);
@@ -659,7 +668,7 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_getUDSLocal
 #else
     v_sockaddr_un name;
     memset(&name, 0, sizeof(name));
-    unsigned int foo = sizeof(name);
+    v_socklen_t foo = sizeof(name);
     int res = v_getsockname(fd, (v_sockaddr*) &name, &foo);
     if (res < 0) {
         return throwIOExceptionBasedOnErrno(env);
@@ -677,7 +686,7 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_getUDSRemote
 #else
     v_sockaddr_un name;
     memset(&name, 0, sizeof(name));
-    unsigned int foo = sizeof(name);
+    v_socklen_t foo = sizeof(name);
     int res = v_getpeername(fd, (v_sockaddr*) &name, &foo);
     if (res < 0) {
         return throwIOExceptionBasedOnErrno(env);
@@ -753,7 +762,7 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_sendtoIPv4
     byte* buf = (byte*) directBuffer;
     v_sockaddr_in name;
     j2cSockAddrIPv4(&name, addrHostOrder, port);
-    int res = v_sendto(fd, buf + off, len, 0, (v_sockaddr*) &name, sizeof(v_sockaddr_in));
+    int res = v_sendto(fd, (const char*) (buf + off), len, 0, (v_sockaddr*) &name, sizeof(v_sockaddr_in));
     env->return_ = handleWriteIOOperationResult(env, res);
     if (env->return_ < 0) {
         return -1;
@@ -773,7 +782,7 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_sendtoIPv6
     if (res < 0) {
         return throwIOExceptionBasedOnErrno(env);
     }
-    res = v_sendto(fd, buf + off, len, 0, (v_sockaddr*) &name, sizeof(v_sockaddr_in6));
+    res = v_sendto(fd, (const char*) (buf + off), len, 0, (v_sockaddr*) &name, sizeof(v_sockaddr_in6));
     env->return_ = handleWriteIOOperationResult(env, res);
     if (env->return_ < 0) {
         return -1;
@@ -789,8 +798,8 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_recvfromIPv4
     }
     byte* buf = (byte*) directBuffer;
     v_sockaddr_in name;
-    unsigned int foo = sizeof(v_sockaddr_in);
-    int res = v_recvfrom(fd, buf + off, len, 0, (v_sockaddr*) &name, &foo);
+    v_socklen_t foo = sizeof(v_sockaddr_in);
+    int res = v_recvfrom(fd, (char*) (buf + off), len, 0, (v_sockaddr*) &name, &foo);
     int32_t retLen = handleReadIOOperationResult(env, res);
     if (res < 0) {
         if (retLen == -3) {
@@ -813,8 +822,8 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_recvfromIPv6
     }
     byte* buf = (byte*) directBuffer;
     v_sockaddr_in6 name;
-    unsigned int foo = sizeof(v_sockaddr_in6);
-    int res = v_recvfrom(fd, buf + off, len, 0, (v_sockaddr*) &name, &foo);
+    v_socklen_t foo = sizeof(v_sockaddr_in6);
+    int res = v_recvfrom(fd, (char*) (buf + off), len, 0, (v_sockaddr*) &name, &foo);
     int32_t retLen = handleReadIOOperationResult(env, res);
     if (res < 0) {
         if (retLen == -3) {

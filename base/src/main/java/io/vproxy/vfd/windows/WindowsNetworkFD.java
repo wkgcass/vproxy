@@ -59,7 +59,11 @@ public abstract class WindowsNetworkFD extends WindowsFD {
         int ret = socket.recvRingBuffer.writeTo(dst);
 
         if (socket.recvRingBuffer.used() == 0) {
-            clearReadable();
+            if (remoteClosed) {
+                setReadable();
+            } else {
+                clearReadable();
+            }
         }
 
         if ((socket.isStreamSocket() && freeBeforeRead == 0 && ret > 0)
