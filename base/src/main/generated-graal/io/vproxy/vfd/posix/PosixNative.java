@@ -105,22 +105,6 @@ public class PosixNative {
         return ENV.returnPointer();
     }
 
-    private static final MethodHandle aeGetFiredExtraMH = PanamaUtils.lookupPNIFunction(new PNILinkOptions().setCritical(true), "Java_io_vproxy_vfd_posix_PosixNative_aeGetFiredExtra", long.class /* ae */);
-
-    public MemorySegment aeGetFiredExtra(PNIEnv ENV, long ae) {
-        ENV.reset();
-        int ERR;
-        try {
-            ERR = (int) aeGetFiredExtraMH.invokeExact(ENV.MEMORY, ae);
-        } catch (Throwable THROWABLE) {
-            throw PanamaUtils.convertInvokeExactException(THROWABLE);
-        }
-        if (ERR != 0) {
-            ENV.throwLast();
-        }
-        return ENV.returnPointer();
-    }
-
     private static final MethodHandle aeApiPollMH = PanamaUtils.lookupPNIFunction(new PNILinkOptions(), "Java_io_vproxy_vfd_posix_PosixNative_aeApiPoll", long.class /* ae */, long.class /* wait */);
 
     public int aeApiPoll(PNIEnv ENV, long ae, long wait) throws java.io.IOException {
@@ -150,22 +134,6 @@ public class PosixNative {
         }
         if (ERR != 0) {
             ENV.throwIf(java.io.IOException.class);
-            ENV.throwLast();
-        }
-        return ENV.returnInt();
-    }
-
-    private static final MethodHandle aeGetFiredExtraNumMH = PanamaUtils.lookupPNIFunction(new PNILinkOptions().setCritical(true), "Java_io_vproxy_vfd_posix_PosixNative_aeGetFiredExtraNum", long.class /* ae */);
-
-    public int aeGetFiredExtraNum(PNIEnv ENV, long ae) {
-        ENV.reset();
-        int ERR;
-        try {
-            ERR = (int) aeGetFiredExtraNumMH.invokeExact(ENV.MEMORY, ae);
-        } catch (Throwable THROWABLE) {
-            throw PanamaUtils.convertInvokeExactException(THROWABLE);
-        }
-        if (ERR != 0) {
             ENV.throwLast();
         }
         return ENV.returnInt();
@@ -903,4 +871,4 @@ public class PosixNative {
     }
 }
 // metadata.generator-version: pni 22.0.0.20
-// sha256:04cb841626524c5a563fbbe85828d031aaf9d9a04a04c004dd754c08d153d607
+// sha256:bb0b4834f49102a7d9a6e681c06ba3248c9cccb3a4f810639456b4b7694b28ef
