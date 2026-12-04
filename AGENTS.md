@@ -42,3 +42,11 @@
   "No tests found for given includes"，单测请用上面的 `runSingleTest`。
 - 新增测试类需要注册进 `test/src/test/java/io/vproxy/test/VSuite.java`，
   否则 `runSuite` / `runTest` 不会执行它。
+
+### Docker 测试
+
+- 测试所需的动态链接库必须在 Docker 测试环境内重新构建，不得直接复用宿主或 WSL 编译的 `.so`。
+  挂载源码后，应在容器自己的文件系统中构建并加载这些库，防止宿主 glibc 版本与镜像不匹配，
+  例如出现 `version 'GLIBC_2.38' not found`。
+- 所有 Docker 测试容器启动时都必须带 `--privileged`，包括运行单测、CI/Suite 和 Panama 的容器，
+  以覆盖 `IP_TRANSPARENT`、TAP 等需要额外权限的用例。
