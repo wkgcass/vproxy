@@ -44,7 +44,9 @@ import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
 
@@ -495,14 +497,23 @@ public class TestSSL {
     }
 
     @SuppressWarnings("deprecation")
-    @Test
+    @Test(timeout = 15_000)
     public void sslProxy() throws Exception {
         Vertx vertx = Vertx.vertx();
         EventLoopGroup elg = new EventLoopGroup("elg0");
 
         try {
             // start backend
-            vertx.createHttpServer().requestHandler(req -> req.response().end("hello")).listen(39999);
+            var backend = vertx.createHttpServer().requestHandler(req -> req.response().end("hello"));
+            var listening = new CompletableFuture<Integer>();
+            backend.listen(0, "127.0.0.1", event -> {
+                if (event.succeeded()) {
+                    listening.complete(event.result().actualPort());
+                } else {
+                    listening.completeExceptionally(event.cause());
+                }
+            });
+            int backendPort = listening.get(10, TimeUnit.SECONDS);
 
             // build ssl context if needed
             // create ctx
@@ -517,7 +528,7 @@ public class TestSSL {
 
             Thread.sleep(1000);
 
-            sg.add("svr", new IPPort(IP.from(new byte[]{127, 0, 0, 1}), 39999), 10);
+            sg.add("svr", new IPPort(IP.from(new byte[]{127, 0, 0, 1}), backendPort), 10);
 
             TcpLB tl = new TcpLB(
                 "testSslProxy",
@@ -535,23 +546,17 @@ public class TestSSL {
             );
             tl.start();
 
-            String[] body = {null};
+            var response = new CompletableFuture<String>();
 
             HttpClient cli = vertx.createHttpClient(new HttpClientOptions()
                 .setSsl(true)
                 .setTrustAll(true)
                 .setVerifyHost(false));
             cli.get(19999, "127.0.0.1", "/").handler(resp ->
-                resp.bodyHandler(_body -> {
-                    body[0] = _body.toString().trim();
-                })
-            ).end();
+                resp.bodyHandler(_body -> response.complete(_body.toString().trim()))
+            ).exceptionHandler(response::completeExceptionally).end();
 
-            while (body[0] == null) {
-                Thread.sleep(1);
-            }
-
-            assertEquals("hello", body[0]);
+            assertEquals("hello", response.get(10, TimeUnit.SECONDS));
         } finally {
             vertx.close();
             elg.close();

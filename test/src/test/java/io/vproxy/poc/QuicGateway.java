@@ -1,36 +1,31 @@
 package io.vproxy.poc;
 
-import io.vproxy.base.Config;
 import io.vproxy.base.component.elgroup.EventLoopGroup;
+import io.vproxy.base.component.elgroup.EventLoopWrapper;
 import io.vproxy.base.connection.NetEventLoop;
 import io.vproxy.base.connection.ServerSock;
-import io.vproxy.base.selector.wrap.quic.QuicServerSocketFD;
+import io.vproxy.base.quic.QuicConfig;
+import io.vproxy.base.quic.QuicConnection;
+import io.vproxy.base.quic.QuicEndpoint;
+import io.vproxy.base.selector.wrap.quic.QuicheServerSocketFD;
 import io.vproxy.base.util.LogType;
 import io.vproxy.base.util.Logger;
-import io.vproxy.base.util.exception.XException;
 import io.vproxy.component.proxy.Proxy;
 import io.vproxy.component.proxy.ProxyEventHandler;
 import io.vproxy.component.proxy.ProxyNetConfig;
 import io.vproxy.component.secure.SecurityGroup;
 import io.vproxy.component.ssl.CertKey;
 import io.vproxy.component.svrgroup.Upstream;
-import io.vproxy.msquic.*;
-import io.vproxy.msquic.callback.ConnectionCallback;
-import io.vproxy.msquic.callback.ConnectionCallbackList;
-import io.vproxy.msquic.callback.ListenerCallback;
-import io.vproxy.msquic.wrap.Configuration;
-import io.vproxy.msquic.wrap.Connection;
-import io.vproxy.msquic.wrap.Listener;
-import io.vproxy.pni.Allocator;
-import io.vproxy.pni.PooledAllocator;
-import io.vproxy.pni.array.IntArray;
+import io.vproxy.vfd.FDProvider;
 import io.vproxy.vfd.IPPort;
 
 import java.io.IOException;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
-
-import static io.vproxy.msquic.MsQuicConsts.*;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 
 public class QuicGateway {
     public final String alias;
@@ -38,11 +33,17 @@ public class QuicGateway {
     public final IPPort bindAddress;
     public final Upstream backend;
     public final int timeout;
-    private int inBufferSize; // modifiable
-    private int outBufferSize; // modifiable
+    private int inBufferSize;
+    private int outBufferSize;
     public final List<String> alpn;
     private final CertKey certKey;
     public SecurityGroup securityGroup;
+
+    private final EventLoopWrapper loop;
+    private final Map<QuicConnection, QuicheServerSocketFD> connections = new IdentityHashMap<>();
+    private final Map<QuicConnection, Proxy> proxies = new IdentityHashMap<>();
+    private volatile boolean isStarted;
+    private volatile QuicEndpoint endpoint;
 
     public QuicGateway(String alias,
                        EventLoopGroup workerGroup,
@@ -63,116 +64,168 @@ public class QuicGateway {
         this.alpn = Collections.unmodifiableList(alpn);
         this.certKey = certKey;
         this.securityGroup = securityGroup;
-
+        if (workerGroup.list().isEmpty()) {
+            throw new IOException("event loop group " + workerGroup.alias + " has no worker");
+        }
+        loop = workerGroup.list().getFirst();
         assert Logger.lowLevelDebug("starting quic gateway");
-
-        // check for binding
-        if (Config.checkBind) {
-            ServerSock.checkBindUDP(this.bindAddress);
-        }
-        // check event loop
-        if (!workerGroup.annotations.EventLoopGroup_UseMsQuic) {
-            throw new XException("event loop group " + workerGroup.alias + " does not support msquic");
-        }
     }
 
-    private volatile boolean isStarted;
-    private volatile boolean pendingCleanup;
-    private Configuration conf;
-    private Listener lsn;
-
     public void start() throws IOException {
-        if (isStarted) {
-            return;
-        }
         synchronized (this) {
             if (isStarted) {
                 return;
             }
             isStarted = true;
         }
-        if (pendingCleanup) {
-            return;
+        var started = new CompletableFuture<Void>();
+        loop.getSelectorEventLoop().runOnLoop(() -> {
+            try {
+                start0();
+                started.complete(null);
+            } catch (Throwable t) {
+                started.completeExceptionally(t);
+            }
+        });
+        try {
+            started.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted while starting quic gateway " + alias, e);
+        } catch (ExecutionException e) {
+            isStarted = false;
+            var cause = e.getCause();
+            if (cause instanceof IOException io) {
+                throw io;
+            }
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw new IOException("failed to start quic gateway " + alias, cause);
         }
-        start0();
     }
 
-    private void start0() throws IOException {
-        var reg = workerGroup.getMsquicRegistration();
-        try (var tmpAlloc = Allocator.ofConfined()) {
-            var retInt = new IntArray(tmpAlloc, 1);
-            assert Logger.lowLevelDebug("before init msquic configuration");
-            QuicBuffer.Array alpnBuffers;
-            {
-                var settings = new QuicSettings(tmpAlloc);
-                {
-                    settings.getIsSet().setIdleTimeoutMs(true);
-                    settings.setIdleTimeoutMs(timeout);
-                    settings.getIsSet().setCongestionControlAlgorithm(true);
-                    settings.setCongestionControlAlgorithm((short) QUIC_CONGESTION_CONTROL_ALGORITHM_BBR);
-                    settings.getIsSet().setServerResumptionLevel(true);
-                    settings.setServerResumptionLevel((byte) QUIC_SERVER_RESUME_AND_ZERORTT);
-                    settings.getIsSet().setPeerBidiStreamCount(true);
-                    settings.setPeerBidiStreamCount((short) 4096);
-                }
-                alpnBuffers = MsQuicUtils.newAlpnBuffers(alpn, tmpAlloc);
-                var confAllocator = PooledAllocator.ofUnsafePooled();
-                var conf_ = reg.opts.registrationQ
-                    .openConfiguration(alpnBuffers, alpn.size(), settings, null, retInt, confAllocator);
-                if (conf_ == null) {
-                    confAllocator.close();
-                    throw new IOException("ConfigurationOpen failed: " + retInt.get(0));
-                }
-                conf = new Configuration(new Configuration.Options(reg, conf_, confAllocator));
-                var cred = new QuicCredentialConfig(tmpAlloc);
-                var tup = certKey.ensureCertKeyFile();
-                var certFile = tup.left;
-                var keyFile = tup.right;
-                {
-                    cred.setType(QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE);
-                    cred.setFlags(QUIC_CREDENTIAL_FLAG_NONE);
-                    var cf = new QuicCertificateFile(tmpAlloc);
-                    cf.setCertificateFile(certFile, tmpAlloc);
-                    cf.setPrivateKeyFile(keyFile, tmpAlloc);
-                    cred.getCertificate().setCertificateFile(cf);
-                    cred.setAllowedCipherSuites(
-                        QUIC_ALLOWED_CIPHER_SUITE_AES_128_GCM_SHA256 |
-                        QUIC_ALLOWED_CIPHER_SUITE_AES_256_GCM_SHA384 |
-                        QUIC_ALLOWED_CIPHER_SUITE_CHACHA20_POLY1305_SHA256
-                    );
-                }
-                int err = conf.opts.configurationQ.loadCredential(cred);
-                if (err != 0) {
-                    conf.close();
-                    throw new IOException("ConfigurationLoadCredential failed");
+    private void start0() throws Exception {
+        var defaults = QuicConfig.DEFAULT_TRANSPORT_LIMITS;
+        var limits = new QuicConfig.TransportLimits(
+            timeout,
+            defaults.maxData(),
+            defaults.maxStreamDataBidiLocal(),
+            defaults.maxStreamDataBidiRemote(),
+            defaults.maxStreamDataUni(),
+            4096,
+            defaults.maxStreamsUni(),
+            defaults.maxReceiveUdpPayloadSize(),
+            defaults.maxSendUdpPayloadSize(),
+            defaults.maxConnectionWindow(),
+            defaults.maxStreamWindow(),
+            defaults.activeConnectionIdLimit()
+        );
+        var files = certKey.ensureCertKeyFile();
+        var config = new QuicConfig(limits)
+            .setApplicationProtocols(alpn)
+            .setVerifyPeer(false)
+            .loadCertificateChain(files.left)
+            .loadPrivateKey(files.right);
+        try {
+            endpoint = QuicEndpoint.bind(loop.getSelectorEventLoop(), FDProvider.get().getProvided(),
+                bindAddress, config, true);
+        } catch (Throwable t) {
+            config.close();
+            throw t;
+        }
+        endpoint.setConnectionListener(new QuicEndpoint.ConnectionListener() {
+            @Override
+            public void onProgress(QuicConnection connection) {
+                var streamServer = connections.get(connection);
+                if (streamServer != null) {
+                    streamServer.progress();
                 }
             }
-            assert Logger.lowLevelDebug("before init msquic listener");
-            {
-                var listenerAllocator = PooledAllocator.ofUnsafePooled();
-                var lsn = new Listener(new Listener.Options(reg, listenerAllocator, new QuicGatewayListenerCallback(), ref ->
-                    reg.opts.registrationQ.openListener(MsQuicUpcall.listenerCallback, ref.MEMORY, null, listenerAllocator)));
-                if (lsn.listenerQ == null) {
-                    lsn.close();
-                    throw new IOException("failed creating listener");
-                }
-                var err = lsn.start(bindAddress, alpn);
-                if (err != 0) {
-                    lsn.close();
-                    throw new IOException("ListenerStart failed");
-                }
-                this.lsn = lsn;
+
+            @Override
+            public void onEstablished(QuicConnection connection) {
+                acceptConnection(connection);
             }
-        } catch (IOException e) {
-            isStarted = false;
-            cleanup();
-            throw e;
+
+            @Override
+            public void onClosed(QuicConnection connection) {
+                var streamServer = connections.remove(connection);
+                if (streamServer != null) {
+                    streamServer.closed();
+                    streamServer.close();
+                }
+                var proxy = proxies.remove(connection);
+                if (proxy != null) {
+                    proxy.stop();
+                }
+            }
+        });
+    }
+
+    private void acceptConnection(QuicConnection connection) {
+        if (!isStarted) {
+            connection.initiateClose(0, "gateway stopped");
+            return;
+        }
+        if (securityGroup != null &&
+            !securityGroup.allow(io.vproxy.base.connection.Protocol.UDP,
+                connection.getPeerAddress().getAddress(), connection.getLocalAddress().getPort())) {
+            connection.initiateClose(0, "blocked by security group");
+            return;
+        }
+        try {
+            var streamServer = new QuicheServerSocketFD(connection);
+            var server = ServerSock.wrap(streamServer, connection.getLocalAddress(), new ServerSock.BindOptions());
+            var proxy = new Proxy(
+                new ProxyNetConfig()
+                    .setAcceptLoop(loop)
+                    .setServer(server)
+                    .setConnGen(backend)
+                    .setTimeout(timeout)
+                    .setInBufferSize(inBufferSize)
+                    .setOutBufferSize(outBufferSize)
+                    .setHandleLoopProvider(_ -> loop),
+                new ProxyEventHandler() {
+                    @Override
+                    public void serverRemoved(ServerSock server) {
+                        server.close();
+                    }
+                });
+            connections.put(connection, streamServer);
+            proxies.put(connection, proxy);
+            proxy.handle();
+            streamServer.progress();
+        } catch (IOException | RuntimeException e) {
+            Logger.error(LogType.SYS_ERROR, "failed to start proxy for QuicGateway: " + alias, e);
+            connection.initiateClose(0, "failed to initialize gateway connection");
         }
     }
 
     public void stop() {
         isStarted = false;
-        cleanup();
+        var selector = loop.getSelectorEventLoop();
+        if (selector.isClosed()) {
+            return;
+        }
+        if (Thread.currentThread() == selector.getRunningThread()) {
+            cleanup();
+            return;
+        }
+        var done = new CompletableFuture<Void>();
+        selector.runOnLoop(() -> {
+            try {
+                cleanup();
+                done.complete(null);
+            } catch (Throwable t) {
+                done.completeExceptionally(t);
+            }
+        });
+        try {
+            done.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception e) {
+            Logger.error(LogType.SYS_ERROR, "failed to stop QuicGateway: " + alias, e);
+        }
     }
 
     public void destroy() {
@@ -180,100 +233,24 @@ public class QuicGateway {
     }
 
     private void cleanup() {
-        if (pendingCleanup) {
-            return;
+        if (endpoint != null) {
+            endpoint.setConnectionListener(null);
+            endpoint.close();
+            endpoint = null;
         }
-        synchronized (this) {
-            if (pendingCleanup) {
-                return;
-            }
-            pendingCleanup = true;
+        for (var proxy : proxies.values()) {
+            proxy.stop();
         }
-        if (lsn != null) {
-            lsn.close();
-            lsn = null;
-            return; // close conf in callback
+        for (var streamServer : connections.values()) {
+            streamServer.close();
         }
-        cleanup2();
+        proxies.clear();
+        connections.clear();
     }
 
-    private void cleanup2() {
-        // this method must be called after listener is ensured to be closed
-        if (conf != null) {
-            conf.close();
-            conf = null;
-        }
-        pendingCleanup = false;
-        if (isStarted) {
-            // need to start again
-            try {
-                start0();
-            } catch (Exception e) {
-                Logger.error(LogType.SYS_ERROR, "failed to start quic-gateway " + alias + " again after cleanup", e);
-            }
-        }
-    }
-
-    private class QuicGatewayListenerCallback implements ListenerCallback {
-        @Override
-        public int newConnection(Listener listener, QuicListenerEventNewConnection data) {
-            var connHQUIC = data.getConnection();
-
-            QuicServerSocketFD fd;
-            ServerSock s;
-            try {
-                fd = QuicServerSocketFD.wrapAcceptedConnection(Logger.debugOn(), listener, conf, connHQUIC);
-                s = ServerSock.wrap(fd, bindAddress, new ServerSock.BindOptions());
-            } catch (IOException e) {
-                Logger.error(LogType.SYS_ERROR, "failed to init QuicServerSocketFD", e);
-                return 0;
-            }
-
-            assert Logger.lowLevelDebug("accepted new quic connection " + s);
-
-            var currentLoop = NetEventLoop.current();
-            //noinspection Convert2Lambda,Anonymous2MethodRef
-            var proxy = new Proxy(
-                new ProxyNetConfig()
-                    .setAcceptLoop(currentLoop)
-                    .setServer(s)
-                    .setConnGen(backend)
-                    .setTimeout(timeout)
-                    .setInBufferSize(inBufferSize)
-                    .setOutBufferSize(outBufferSize)
-                    .setHandleLoopProvider(_ -> currentLoop),
-                new ProxyEventHandler() {
-                    @Override
-                    public void serverRemoved(ServerSock server) {
-                        server.close();
-                    }
-                });
-
-            ((ConnectionCallbackList) fd.getConnection().opts.callback).add(new ConnectionCallback() {
-                @Override
-                public int shutdownComplete(Connection conn, QuicConnectionEventConnectionShutdownComplete data) {
-                    proxy.stop();
-                    s.close();
-                    return 0;
-                }
-            });
-
-            try {
-                proxy.handle();
-            } catch (IOException e) {
-                Logger.error(LogType.SYS_ERROR, "failed to start proxy for QuicGateway:" + alias);
-                s.close();
-                return 0;
-            }
-            return 0;
-        }
-
-        @Override
-        public int stopComplete(Listener listener, QuicListenerEventStopComplete data) {
-            Logger.warn(LogType.ALERT, "quic listener " + bindAddress + " stopped");
-            cleanup2();
-            return 0;
-        }
+    public IPPort getLocalAddress() {
+        var endpoint = this.endpoint;
+        return endpoint == null ? bindAddress : endpoint.getLocalAddress();
     }
 
     public CertKey getCertKey() {

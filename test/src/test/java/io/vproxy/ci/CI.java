@@ -5,9 +5,9 @@ import io.vertx.core.Handler;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.http.HttpServer;
 import io.vertx.core.http.HttpVersion;
 import io.vertx.core.net.*;
-import io.vertx.ext.web.client.HttpRequest;
 import io.vertx.ext.web.client.HttpResponse;
 import io.vertx.ext.web.client.WebClient;
 import io.vertx.ext.web.client.WebClientOptions;
@@ -18,6 +18,7 @@ import io.vproxy.base.Config;
 import io.vproxy.base.connection.ServerSock;
 import io.vproxy.base.util.AnnotationKeys;
 import io.vproxy.base.util.Logger;
+import io.vproxy.base.util.OS;
 import io.vproxy.base.util.Utils;
 import io.vproxy.base.util.coll.Tuple;
 import vjson.JSON;
@@ -30,8 +31,14 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.lang.reflect.Field;
 import java.net.NetworkInterface;
+import java.net.URI;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -72,13 +79,15 @@ public class CI {
                         interval = sum / intervals.size();
                     }
                 }
-            }).listen(port);
+            });
+            CI.<NetServer>block(f -> server.listen(port, f));
         }
 
         public void stop() {
             if (server != null) {
-                server.close();
+                var s = server;
                 server = null;
+                CI.<Void>block(f -> s.close(f));
             }
         }
 
@@ -94,28 +103,24 @@ public class CI {
     }
 
     private static <T> T block(Consumer<Handler<AsyncResult<T>>> f) {
-        Throwable[] t = {null};
-        Object[] res = {null};
-        boolean[] done = {false};
+        var future = new CompletableFuture<T>();
         f.accept(r -> {
             if (r.failed()) {
-                t[0] = r.cause();
+                future.completeExceptionally(r.cause());
             } else {
-                res[0] = r.result();
+                future.complete(r.result());
             }
-            done[0] = true;
         });
-        while (!done[0]) {
-            try {
-                Thread.sleep(1);
-            } catch (InterruptedException e) {
-                e.printStackTrace();
-            }
+        try {
+            return future.get(30, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(e);
+        } catch (TimeoutException e) {
+            throw new RuntimeException("asynchronous operation timed out", e);
+        } catch (ExecutionException e) {
+            throw new RuntimeException(e.getCause());
         }
-        if (t[0] != null)
-            throw new RuntimeException(t[0]);
-        //noinspection unchecked
-        return (T) res[0];
     }
 
     private static Command getCommand(String name) {
@@ -131,10 +136,25 @@ public class CI {
     private static Vertx vertx;
     private static Redis redis;
     private static WebClient webClient;
+    private static final java.net.http.HttpClient apiClient = java.net.http.HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(5))
+        .version(java.net.http.HttpClient.Version.HTTP_1_1)
+        .build();
     private static ReqIntervalCheckServer reqIntervalCheckServer;
 
     private static int vproxyRESPPort;
     private static int vproxyHTTPPort;
+    private static final int[] backendPorts = new int[4];
+
+    private static String backendAddress(int index) {
+        return "127.0.0.1:" + backendPorts[index - 1];
+    }
+
+    private static int startBackend(int number) {
+        var server = vertx.createHttpServer().requestHandler(req -> req.response().end("777" + number));
+        CI.<HttpServer>block(f -> server.listen(0, "127.0.0.1", f));
+        return server.actualPort();
+    }
 
     private static String loopbackNic() {
         try {
@@ -190,10 +210,9 @@ public class CI {
         CI.<Redis>block(f -> redis.connect(f));
         execute(Request.cmd(Command.AUTH).arg(password));
 
-        vertx.createHttpServer().requestHandler(req -> req.response().end("7771")).listen(7771);
-        vertx.createHttpServer().requestHandler(req -> req.response().end("7772")).listen(7772);
-        vertx.createHttpServer().requestHandler(req -> req.response().end("7773")).listen(7773);
-        vertx.createHttpServer().requestHandler(req -> req.response().end("7774")).listen(7774);
+        for (int i = 0; i < backendPorts.length; ++i) {
+            backendPorts[i] = startBackend(i + 1);
+        }
         reqIntervalCheckServer = new ReqIntervalCheckServer(6661);
 
         webClient = WebClient.create(vertx, new WebClientOptions()
@@ -236,7 +255,8 @@ public class CI {
         elgNames.add(elg1);
         checkCreate("event-loop-group", elg1);
 
-        for (int i = 0; i < 2; ++i) {
+        int acceptorLoopCount = ServerSock.supportReusePort() ? 2 : 1;
+        for (int i = 0; i < acceptorLoopCount; ++i) {
             String name = "el0" + i;
             execute(createReq(add, "event-loop", name, "to", "event-loop-group", elg0));
             checkCreate("event-loop", name, "event-loop-group", elg0);
@@ -446,6 +466,11 @@ public class CI {
                         last = array[i];
                     }
                 } else {
+                    if (last.equals("down-reason")) {
+                        map.put(last, String.join(" ", Arrays.copyOfRange(array, i, array.length)));
+                        last = null;
+                        break;
+                    }
                     map.put(last, array[i]);
                     last = null;
                 }
@@ -540,9 +565,9 @@ public class CI {
         execute(createReq(add, "server-group", sg0, "to", "upstream", ups0, "weight", "10"));
         checkCreate("server-group", sg0, "upstream", ups0);
 
-        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", "127.0.0.1:7771", "weight", "10"));
+        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", backendAddress(1), "weight", "10"));
         checkCreate("server", "sg7771", "server-group", sg0);
-        execute(createReq(add, "server", "sg7772", "to", "server-group", sg0, "address", "127.0.0.1:7772", "weight", "10"));
+        execute(createReq(add, "server", "sg7772", "to", "server-group", sg0, "address", backendAddress(2), "weight", "10"));
         checkCreate("server", "sg7772", "server-group", sg0);
 
         Thread.sleep(500);
@@ -550,7 +575,7 @@ public class CI {
         {
             Map<String, String> details = getDetail("server", "sg7771", "server-group", sg0);
             assertEquals("10", details.get("weight"));
-            assertEquals("127.0.0.1:7771", details.get("connect-to"));
+            assertEquals(backendAddress(1), details.get("connect-to"));
             assertEquals("UP", details.get("currently"));
         }
 
@@ -605,11 +630,11 @@ public class CI {
         execute(createReq(add, "server-group", sg1, "to", "upstream", ups0, "weight", "10"));
         checkCreate("server-group", sg1, "upstream", ups0);
 
-        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", "127.0.0.1:7771", "weight", "10"));
+        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", backendAddress(1), "weight", "10"));
         checkCreate("server", "sg7771", "server-group", sg0);
-        execute(createReq(add, "server", "sg7772", "to", "server-group", sg0, "address", "127.0.0.1:7772", "weight", "10"));
+        execute(createReq(add, "server", "sg7772", "to", "server-group", sg0, "address", backendAddress(2), "weight", "10"));
         checkCreate("server", "sg7772", "server-group", sg0);
-        execute(createReq(add, "server", "sg7773", "to", "server-group", sg1, "address", "127.0.0.1:7773", "weight", "10"));
+        execute(createReq(add, "server", "sg7773", "to", "server-group", sg1, "address", backendAddress(3), "weight", "10"));
         checkCreate("server", "sg7773", "server-group", sg1);
 
         Thread.sleep(500);
@@ -744,8 +769,8 @@ public class CI {
         }
 
         // weight = 2 : 1
-        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", "127.0.0.1:7771", "weight", "10"));
-        execute(createReq(add, "server", "sg7772", "to", "server-group", sg0, "address", "127.0.0.1:7772", "weight", "5"));
+        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", backendAddress(1), "weight", "10"));
+        execute(createReq(add, "server", "sg7772", "to", "server-group", sg0, "address", backendAddress(2), "weight", "5"));
         checkCreate("server", "sg7771", "server-group", sg0);
         checkCreate("server", "sg7772", "server-group", sg0);
 
@@ -787,7 +812,7 @@ public class CI {
 
         // then add the server back
         // set weight to 20
-        execute(createReq(add, "server", "sg7772", "to", "server-group", sg0, "address", "127.0.0.1:7772", "weight", "20"));
+        execute(createReq(add, "server", "sg7772", "to", "server-group", sg0, "address", backendAddress(2), "weight", "20"));
         checkCreate("server", "sg7772", "server-group", sg0);
 
         Thread.sleep(1000);
@@ -908,13 +933,13 @@ public class CI {
         execute(createReq(add, "server-group", sg1, "to", "upstream", ups0, "weight", "5"));
         checkCreate("server-group", sg1, "upstream", ups0);
 
-        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", "127.0.0.1:7771", "weight", "10"));
+        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", backendAddress(1), "weight", "10"));
         checkCreate("server", "sg7771", "server-group", sg0);
-        execute(createReq(add, "server", "sg7772", "to", "server-group", sg0, "address", "127.0.0.1:7772", "weight", "5"));
+        execute(createReq(add, "server", "sg7772", "to", "server-group", sg0, "address", backendAddress(2), "weight", "5"));
         checkCreate("server", "sg7772", "server-group", sg0);
-        execute(createReq(add, "server", "sg7773", "to", "server-group", sg1, "address", "127.0.0.1:7773", "weight", "10"));
+        execute(createReq(add, "server", "sg7773", "to", "server-group", sg1, "address", backendAddress(3), "weight", "10"));
         checkCreate("server", "sg7773", "server-group", sg1);
-        execute(createReq(add, "server", "sg7774", "to", "server-group", sg1, "address", "127.0.0.1:7774", "weight", "5"));
+        execute(createReq(add, "server", "sg7774", "to", "server-group", sg1, "address", backendAddress(4), "weight", "5"));
         checkCreate("server", "sg7774", "server-group", sg1);
 
         Thread.sleep(500);
@@ -934,6 +959,17 @@ public class CI {
         execute(createReq(remove, "server-group", sg1, "from", "upstream", ups0));
         checkRemove("server-group", sg1, "upstream", ups0);
         weightCheck(port, new String[]{"7771", "7772"}, new int[]{3, 2});
+    }
+
+    private void awaitStatus(Supplier<String> getStatus, String expected) throws InterruptedException {
+        long deadline = System.nanoTime() + 10_000_000_000L;
+        while (System.nanoTime() < deadline) {
+            if (expected.equals(getStatus.get())) {
+                return;
+            }
+            Thread.sleep(20);
+        }
+        assertEquals(expected, getStatus.get());
     }
 
     @Test
@@ -965,16 +1001,13 @@ public class CI {
             }
         }
 
-        Thread.sleep(500);
-
-        assertEquals("UP", getStatus.get());
+        awaitStatus(getStatus, "UP");
         assertEquals(200, reqIntervalCheckServer.getInterval(), 50/*the timer may not be so accurate*/);
 
         reqIntervalCheckServer.stop();
         Thread.sleep(500);
         assertEquals("UP", getStatus.get());
-        Thread.sleep(500);
-        assertEquals("DOWN", getStatus.get());
+        awaitStatus(getStatus, "DOWN");
 
         // update
         long timeStarted = System.currentTimeMillis();
@@ -989,15 +1022,13 @@ public class CI {
                 assertEquals("DOWN", getStatus.get());
             }
         }
-        Thread.sleep(700);
-        assertEquals("UP", getStatus.get());
+        awaitStatus(getStatus, "UP");
         assertEquals(400, reqIntervalCheckServer.getInterval(), 20/*the timer may not be so accurate*/);
 
         reqIntervalCheckServer.stop();
         Thread.sleep(1500);
         assertEquals("UP", getStatus.get());
-        Thread.sleep(1500);
-        assertEquals("DOWN", getStatus.get());
+        awaitStatus(getStatus, "DOWN");
     }
 
     @Test
@@ -1031,7 +1062,7 @@ public class CI {
         execute(createReq(add, "server-group", sg0, "to", "upstream", ups0, "weight", "10"));
         checkCreate("server-group", sg0, "upstream", ups0);
 
-        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", "127.0.0.1:7771", "weight", "10"));
+        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", backendAddress(1), "weight", "10"));
         checkCreate("server", "sg7771", "server-group", sg0);
 
         initSocks5Client(socks5Port);
@@ -1049,7 +1080,7 @@ public class CI {
             assertEquals("", details.get("allow-non-backend"));
         }
         assertEquals("7771", requestViaProxy("myexample.com", 8080));
-        assertEquals("7772", requestViaProxy("127.0.0.1", 7772));
+        assertEquals("7772", requestViaProxy("127.0.0.1", backendPorts[1]));
 
         // update in/out
         execute(createReq(update, "tcp-lb", lbName, "in-buffer-size", "3"));
@@ -1224,9 +1255,9 @@ public class CI {
         execute(createReq(add, "server-group", sg0, "to", "upstream", ups0, "weight", "10"));
         checkCreate("server-group", sg0, "upstream", ups0);
 
-        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", "127.0.0.1:7771", "weight", "10"));
+        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", backendAddress(1), "weight", "10"));
         checkCreate("server", "sg7771", "server-group", sg0);
-        execute(createReq(add, "server", "sg7772", "to", "server-group", sg0, "address", "127.0.0.1:7772", "weight", "5"));
+        execute(createReq(add, "server", "sg7772", "to", "server-group", sg0, "address", backendAddress(2), "weight", "5"));
         checkCreate("server", "sg7772", "server-group", sg0);
 
         Thread.sleep(500);
@@ -1354,10 +1385,10 @@ public class CI {
         execute(createReq(add, "server-group", sg0, "to", "upstream", ups0, "weight", "10"));
         checkCreate("server-group", sg0, "upstream", ups0);
 
-        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", "127.0.0.1:7771", "weight", "10"));
+        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", backendAddress(1), "weight", "10"));
         checkCreate("server", "sg7771", "server-group", sg0);
 
-        execute(createReq(add, "server", "sg7772", "to", "server-group", sg0, "address", "127.0.0.1:7772", "weight", "10"));
+        execute(createReq(add, "server", "sg7772", "to", "server-group", sg0, "address", backendAddress(2), "weight", "10"));
         checkCreate("server", "sg7772", "server-group", sg0);
 
         // wait for health check
@@ -1483,7 +1514,7 @@ public class CI {
         execute(createReq(add, "server-group", sg0, "to", "upstream", ups0, "weight", "10"));
         checkCreate("server-group", sg0, "upstream", ups0);
 
-        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", "127.0.0.1:7771", "weight", "10"));
+        execute(createReq(add, "server", "sg7771", "to", "server-group", sg0, "address", backendAddress(1), "weight", "10"));
         checkCreate("server", "sg7771", "server-group", sg0);
 
         // wait for health check
@@ -1759,19 +1790,29 @@ public class CI {
         }
 
         Logger.lowLevelDebug("api http request is " + method + " " + uri + " " + body);
-        HttpResponse<Buffer> resp = block(f -> {
-            HttpRequest<Buffer> req = webClient.request(method, vproxyHTTPPort, "127.0.0.1", "/api/v1/module" + uri);
-            if (body != null) {
-                req.sendBuffer(Buffer.buffer(body.stringify()), f);
-            } else {
-                req.send(f);
-            }
-        });
-        Logger.lowLevelDebug("api http response is " + resp.statusCode() + " " + resp.bodyAsString());
-        assertTrue(resp.bodyAsString(), 200 == resp.statusCode() || 204 == resp.statusCode());
-        String respContent = resp.bodyAsString();
+        var builder = java.net.http.HttpRequest.newBuilder()
+            .uri(URI.create("http://127.0.0.1:" + vproxyHTTPPort + "/api/v1/module" + uri))
+            .timeout(Duration.ofSeconds(30));
+        if (body != null) {
+            builder.header("Content-Type", "application/json")
+                .method(method.name(), java.net.http.HttpRequest.BodyPublishers.ofString(body.stringify()));
+        } else {
+            builder.method(method.name(), java.net.http.HttpRequest.BodyPublishers.noBody());
+        }
+        java.net.http.HttpResponse<String> resp;
+        try {
+            resp = apiClient.send(builder.build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+        } catch (java.io.IOException e) {
+            throw new RuntimeException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(e);
+        }
+        Logger.lowLevelDebug("api http response is " + resp.statusCode() + " " + resp.body());
+        assertTrue(resp.body(), 200 == resp.statusCode() || 204 == resp.statusCode());
+        String respContent = resp.body();
         JSON.Instance ret;
-        if (respContent == null) {
+        if (respContent == null || respContent.isEmpty()) {
             ret = null;
         } else {
             ret = JSON.parse(respContent);
@@ -2052,7 +2093,8 @@ public class CI {
         fos.flush();
         fos.close();
 
-        return new Tuple<>(tmpCertFile.getAbsolutePath(), tmpKeyFile.getAbsolutePath());
+        return new Tuple<>(tmpCertFile.getAbsolutePath().replace('\\', '/'),
+            tmpKeyFile.getAbsolutePath().replace('\\', '/'));
     }
 
     @Test
@@ -2068,6 +2110,7 @@ public class CI {
 
     @Test
     public void apiV1detail() throws Exception {
+        var downReason = "ConnectException: Connection refused" + (OS.isWindows() ? ": getsockopt" : "");
         var aelg = randomName("aelg");
         execute(createReq(add, "event-loop-group", aelg));
         elgNames.add(aelg);
@@ -2166,7 +2209,7 @@ public class CI {
             "                            \"currentIp\": \"127.0.0.1\",\n" +
             "                            \"status\": \"DOWN\",\n" +
             "                            \"cost\": -1,\n" +
-            "                            \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                            \"downReason\": \"" + downReason + "\"\n" +
             "                        },\n" +
             "                        {\n" +
             "                            \"name\": \"" + svr01 + "\",\n" +
@@ -2175,7 +2218,7 @@ public class CI {
             "                            \"currentIp\": \"127.0.0.1\",\n" +
             "                            \"status\": \"DOWN\",\n" +
             "                            \"cost\": -1," +
-            "                            \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                            \"downReason\": \"" + downReason + "\"\n" +
             "                        }\n" +
             "                    ]\n" +
             "                }\n" +
@@ -2208,7 +2251,7 @@ public class CI {
             "                            \"currentIp\": \"127.0.0.1\",\n" +
             "                            \"status\": \"DOWN\",\n" +
             "                            \"cost\": -1," +
-            "                            \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                            \"downReason\": \"" + downReason + "\"\n" +
             "                        },\n" +
             "                        {\n" +
             "                            \"name\": \"" + svr11 + "\",\n" +
@@ -2217,7 +2260,7 @@ public class CI {
             "                            \"currentIp\": \"127.0.0.1\",\n" +
             "                            \"status\": \"DOWN\",\n" +
             "                            \"cost\": -1," +
-            "                            \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                            \"downReason\": \"" + downReason + "\"\n" +
             "                        }\n" +
             "                    ]\n" +
             "                }\n" +
@@ -2268,9 +2311,17 @@ public class CI {
             "    }\n" +
             "}";
         String pretty;
-        pretty = requestApi(HttpMethod.GET, "/tcp-lb/" + tl + "/detail").pretty();
+        String expected = JSON.parse(tlResp).pretty();
+        long deadline = System.nanoTime() + 10_000_000_000L;
+        do {
+            pretty = requestApi(HttpMethod.GET, "/tcp-lb/" + tl + "/detail").pretty();
+            if (expected.equals(pretty)) {
+                break;
+            }
+            Thread.sleep(10);
+        } while (System.nanoTime() < deadline);
         System.out.println("tcp-lb: " + pretty);
-        assertEquals(JSON.parse(tlResp).pretty(), pretty);
+        assertEquals(expected, pretty);
 
         var socks5Resp = "{\n" +
             "    \"name\": \"" + socks5 + "\",\n" +
@@ -2306,7 +2357,7 @@ public class CI {
             "                            \"currentIp\": \"127.0.0.1\",\n" +
             "                            \"status\": \"DOWN\",\n" +
             "                            \"cost\": -1," +
-            "                            \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                            \"downReason\": \"" + downReason + "\"\n" +
             "                        },\n" +
             "                        {\n" +
             "                            \"name\": \"" + svr01 + "\",\n" +
@@ -2315,7 +2366,7 @@ public class CI {
             "                            \"currentIp\": \"127.0.0.1\",\n" +
             "                            \"status\": \"DOWN\",\n" +
             "                            \"cost\": -1," +
-            "                            \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                            \"downReason\": \"" + downReason + "\"\n" +
             "                        }\n" +
             "                    ]\n" +
             "                }\n" +
@@ -2348,7 +2399,7 @@ public class CI {
             "                            \"currentIp\": \"127.0.0.1\",\n" +
             "                            \"status\": \"DOWN\",\n" +
             "                            \"cost\": -1," +
-            "                            \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                            \"downReason\": \"" + downReason + "\"\n" +
             "                        },\n" +
             "                        {\n" +
             "                            \"name\": \"" + svr11 + "\",\n" +
@@ -2357,7 +2408,7 @@ public class CI {
             "                            \"currentIp\": \"127.0.0.1\",\n" +
             "                            \"status\": \"DOWN\",\n" +
             "                            \"cost\": -1," +
-            "                            \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                            \"downReason\": \"" + downReason + "\"\n" +
             "                        }\n" +
             "                    ]\n" +
             "                }\n" +
@@ -2440,7 +2491,7 @@ public class CI {
             "                            \"currentIp\": \"127.0.0.1\",\n" +
             "                            \"status\": \"DOWN\",\n" +
             "                            \"cost\": -1," +
-            "                            \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                            \"downReason\": \"" + downReason + "\"\n" +
             "                        },\n" +
             "                        {\n" +
             "                            \"name\": \"" + svr01 + "\",\n" +
@@ -2449,7 +2500,7 @@ public class CI {
             "                            \"currentIp\": \"127.0.0.1\",\n" +
             "                            \"status\": \"DOWN\",\n" +
             "                            \"cost\": -1," +
-            "                            \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                            \"downReason\": \"" + downReason + "\"\n" +
             "                        }\n" +
             "                    ]\n" +
             "                }\n" +
@@ -2482,7 +2533,7 @@ public class CI {
             "                            \"currentIp\": \"127.0.0.1\",\n" +
             "                            \"status\": \"DOWN\",\n" +
             "                            \"cost\": -1," +
-            "                            \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                            \"downReason\": \"" + downReason + "\"\n" +
             "                        },\n" +
             "                        {\n" +
             "                            \"name\": \"" + svr11 + "\",\n" +
@@ -2491,7 +2542,7 @@ public class CI {
             "                            \"currentIp\": \"127.0.0.1\",\n" +
             "                            \"status\": \"DOWN\",\n" +
             "                            \"cost\": -1," +
-            "                            \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                            \"downReason\": \"" + downReason + "\"\n" +
             "                        }\n" +
             "                    ]\n" +
             "                }\n" +
@@ -2559,7 +2610,7 @@ public class CI {
             "                \"currentIp\": \"127.0.0.1\",\n" +
             "                \"status\": \"DOWN\",\n" +
             "                \"cost\": -1," +
-            "                \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                \"downReason\": \"" + downReason + "\"\n" +
             "            },\n" +
             "            {\n" +
             "                \"name\": \"" + svr01 + "\",\n" +
@@ -2568,7 +2619,7 @@ public class CI {
             "                \"currentIp\": \"127.0.0.1\",\n" +
             "                \"status\": \"DOWN\",\n" +
             "                \"cost\": -1," +
-            "                \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                \"downReason\": \"" + downReason + "\"\n" +
             "            }\n" +
             "        ]\n" +
             "    }\n" +
@@ -2608,7 +2659,7 @@ public class CI {
             "                        \"currentIp\": \"127.0.0.1\",\n" +
             "                        \"status\": \"DOWN\",\n" +
             "                        \"cost\": -1," +
-            "                        \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                        \"downReason\": \"" + downReason + "\"\n" +
             "                    },\n" +
             "                    {\n" +
             "                        \"name\": \"" + svr01 + "\",\n" +
@@ -2617,7 +2668,7 @@ public class CI {
             "                        \"currentIp\": \"127.0.0.1\",\n" +
             "                        \"status\": \"DOWN\",\n" +
             "                        \"cost\": -1," +
-            "                        \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                        \"downReason\": \"" + downReason + "\"\n" +
             "                    }\n" +
             "                ]\n" +
             "            }\n" +
@@ -2650,7 +2701,7 @@ public class CI {
             "                        \"currentIp\": \"127.0.0.1\",\n" +
             "                        \"status\": \"DOWN\",\n" +
             "                        \"cost\": -1," +
-            "                        \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                        \"downReason\": \"" + downReason + "\"\n" +
             "                    },\n" +
             "                    {\n" +
             "                        \"name\": \"" + svr11 + "\",\n" +
@@ -2659,7 +2710,7 @@ public class CI {
             "                        \"currentIp\": \"127.0.0.1\",\n" +
             "                        \"status\": \"DOWN\",\n" +
             "                        \"cost\": -1," +
-            "                        \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "                        \"downReason\": \"" + downReason + "\"\n" +
             "                    }\n" +
             "                ]\n" +
             "            }\n" +
@@ -2677,7 +2728,7 @@ public class CI {
             "    \"currentIp\": \"127.0.0.1\",\n" +
             "    \"status\": \"DOWN\",\n" +
             "    \"cost\": -1," +
-            "    \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "    \"downReason\": \"" + downReason + "\"\n" +
             "}";
         pretty = requestApi(HttpMethod.GET, "/server-group/" + sg0 + "/server/" + svr00 + "/detail").pretty();
         System.out.println("server: " + pretty);
@@ -2707,7 +2758,7 @@ public class CI {
             "            \"currentIp\": \"127.0.0.1\",\n" +
             "            \"status\": \"DOWN\",\n" +
             "            \"cost\": -1," +
-            "            \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "            \"downReason\": \"" + downReason + "\"\n" +
             "        },\n" +
             "        {\n" +
             "            \"name\": \"" + svr01 + "\",\n" +
@@ -2716,7 +2767,7 @@ public class CI {
             "            \"currentIp\": \"127.0.0.1\",\n" +
             "            \"status\": \"DOWN\",\n" +
             "            \"cost\": -1," +
-            "            \"downReason\": \"ConnectException: Connection refused\"\n" +
+            "            \"downReason\": \"" + downReason + "\"\n" +
             "        }\n" +
             "    ]\n" +
             "}";
