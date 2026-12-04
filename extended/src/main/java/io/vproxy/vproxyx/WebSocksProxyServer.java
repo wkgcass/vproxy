@@ -11,10 +11,10 @@ import io.vproxy.base.selector.SelectorEventLoop;
 import io.vproxy.base.selector.wrap.VirtualFD;
 import io.vproxy.base.selector.wrap.h2streamed.H2StreamedServerFDs;
 import io.vproxy.base.selector.wrap.kcp.KCPFDs;
-import io.vproxy.base.selector.wrap.quic.QuicListenerServerSocketFD;
+import io.vproxy.base.selector.wrap.quic.QuicheFDs;
+import io.vproxy.base.selector.wrap.quic.QuicheListenerServerSocketFD;
 import io.vproxy.base.selector.wrap.udp.UDPFDs;
-import io.vproxy.base.util.AnnotationKeys;
-import io.vproxy.base.util.Annotations;
+import io.vproxy.base.util.LogType;
 import io.vproxy.base.util.Logger;
 import io.vproxy.base.util.Utils;
 import io.vproxy.base.util.callback.Callback;
@@ -24,7 +24,7 @@ import io.vproxy.component.proxy.ConnectorGen;
 import io.vproxy.component.proxy.NetEventLoopProvider;
 import io.vproxy.component.proxy.Proxy;
 import io.vproxy.component.proxy.ProxyNetConfig;
-import io.vproxy.msquic.MsQuicInitializer;
+import io.vproxy.base.quic.QuicConfig;
 import io.vproxy.vfd.FDs;
 import io.vproxy.vfd.IP;
 import io.vproxy.vfd.IPPort;
@@ -40,6 +40,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 
 @SuppressWarnings("unused")
@@ -59,6 +60,10 @@ public class WebSocksProxyServer {
          [no ssl] listen 80 auth alice:pasSw0rD,bob:pAssW0Rd target-limit 10.1.0.0/16,www.example.com""";
 
     public static void main0(String[] args) throws Exception {
+        launch(args);
+    }
+
+    public static RunningServer launch(String[] args) throws Exception {
         Map<String, String> auth = new HashMap<>();
         int port = -1;
         boolean useQuic = false;
@@ -370,36 +375,39 @@ public class WebSocksProxyServer {
         if (udpOverTcpPort != -1) {
             workers = 1;
         }
+        if (useQuic && !QuicConfig.isNativeSupported()) {
+            throw new IllegalStateException("quiche is not supported: the vpquiche native library is unavailable");
+        }
+
         // initiate the acceptor event loop(s)
         EventLoopGroup acceptor = new EventLoopGroup("acceptor-group");
+        EventLoopGroup worker = new EventLoopGroup("worker-group");
+        NetEventLoop quicLoop = null;
+        FDs quicFDs = null;
+        Path tempCertFile = null;
+        List<ServerSock> servers = new LinkedList<>();
+        List<Proxy> proxies = new LinkedList<>();
+        ServerSock redirectServer = null;
+        boolean launched = false;
+        try {
         acceptor.add("acceptor-loop");
         NetEventLoop acceptorEventLoop = acceptor.next();
         SelectorEventLoop loopForKcp = acceptorEventLoop.getSelectorEventLoop();
         // initiate the worker event loop(s)
-        EventLoopGroup worker;
-        FDs quicFDs = null;
+        for (int i = 0; i < workers; ++i) {
+            worker.add("worker-loop-" + i);
+        }
         if (useQuic) {
-            if (!MsQuicInitializer.isSupported()) {
-                throw new IllegalStateException("msquic is not supported");
-            }
-
-            var pemFile = Files.createTempFile("vpwscert", ".pem");
-            var file = pemFile.toFile();
+            tempCertFile = Files.createTempFile("vpwscert", ".pem");
+            var file = tempCertFile.toFile();
             file.deleteOnExit();
             for (var f : certpem.split(",")) {
-                var s = Files.readString(Path.of(f));
-                Files.writeString(pemFile, s, StandardOpenOption.APPEND);
-                Files.writeString(pemFile, "\n", StandardOpenOption.APPEND);
+                var s = Files.readString(Path.of(Utils.filename(f.trim())));
+                Files.writeString(tempCertFile, s, StandardOpenOption.APPEND);
+                Files.writeString(tempCertFile, "\n", StandardOpenOption.APPEND);
             }
-            worker = new EventLoopGroup("worker-group", new Annotations(Map.of(
-                AnnotationKeys.EventLoopGroup_UseMsQuic.name, "true"
-            )));
-            quicFDs = WebSocksQuicHelper.initServerQuic(worker, file.getAbsolutePath(), keypem);
-        } else {
-            worker = new EventLoopGroup("worker-group");
-            for (int i = 0; i < workers; ++i) {
-                worker.add("worker-loop-" + i);
-            }
+            quicLoop = worker.next();
+            quicFDs = WebSocksQuicHelper.initServerQuic(quicLoop.getSelectorEventLoop(), file.getAbsolutePath(), Utils.filename(keypem));
         }
 
         // init the listening server
@@ -408,7 +416,6 @@ public class WebSocksProxyServer {
         if (quicPort != -1) {
             listeningServerQuicL4addr = new IPPort("0.0.0.0", quicPort);
         }
-        List<ServerSock> servers = new LinkedList<>();
         {
             ServerSock.checkBind(listeningServerL4addr);
             ServerSock server = ServerSock.create(listeningServerL4addr);
@@ -425,9 +432,7 @@ public class WebSocksProxyServer {
             assert listeningServerQuicL4addr != null;
             assert quicFDs != null;
 
-            ServerSock.checkBindUDP(listeningServerQuicL4addr);
-            var server = ServerSock.create(listeningServerQuicL4addr, quicFDs);
-            servers.add(server);
+            servers.add(createQuicServer(quicLoop.getSelectorEventLoop(), listeningServerQuicL4addr, quicFDs));
         }
         if (udpOverTcpPort != -1) {
             var ipv4v6 = UdpOverTcpSetup.chooseIPs(udpOverTcpNic);
@@ -465,7 +470,6 @@ public class WebSocksProxyServer {
                 servers.add(server);
             }
         }
-        ServerSock redirectServer = null;
         if (redirectPort != -1) {
             var l4addr = new IPPort(IP.from(new byte[]{0, 0, 0, 0}), redirectPort);
             redirectServer = ServerSock.create(l4addr);
@@ -539,13 +543,13 @@ public class WebSocksProxyServer {
             NetEventLoop acceptorLoop;
 
             // FIXME: ugly check
-            boolean isQuic = server.channel instanceof QuicListenerServerSocketFD;
+            boolean isQuic = server.channel instanceof QuicheListenerServerSocketFD;
             boolean isKCP = !isQuic && server.channel instanceof VirtualFD;
 
             if (isQuic) {
-                // must use the msquic event loop for vproxy fds
-                acceptorLoop = worker.next();
-                loopProvider = worker::next;
+                final var quicHandleLoop = quicLoop;
+                acceptorLoop = quicHandleLoop;
+                loopProvider = v -> quicHandleLoop;
             } else if (isKCP) {
                 acceptorLoop = acceptorEventLoop;
                 loopProvider = v -> acceptorEventLoop;
@@ -569,6 +573,7 @@ public class WebSocksProxyServer {
 
             // start the proxy server
             proxy.handle();
+            proxies.add(proxy);
         }
 
         if (redirectServer != null) {
@@ -592,6 +597,133 @@ public class WebSocksProxyServer {
         }
         if (unetPort != -1) {
             Logger.alert("unet server started on " + unetPort);
+        }
+        var running = new RunningServer(acceptor, worker, servers, proxies, redirectServer, quicFDs, quicLoop, tempCertFile);
+        launched = true;
+        return running;
+        } finally {
+            if (!launched) {
+                try {
+                    new RunningServer(acceptor, worker, servers, proxies, redirectServer, quicFDs, quicLoop, tempCertFile).close();
+                } catch (Throwable cleanupError) {
+                    Logger.error(LogType.SYS_ERROR, "failed to clean up WebSocksProxyServer after startup failure", cleanupError);
+                }
+            }
+        }
+    }
+
+    public static final class RunningServer implements AutoCloseable {
+        private final EventLoopGroup acceptor;
+        private final EventLoopGroup worker;
+        private final List<ServerSock> servers;
+        private final List<Proxy> proxies;
+        private final ServerSock redirectServer;
+        private final FDs quicFDs;
+        private final NetEventLoop quicLoop;
+        private final Path tempCertFile;
+        private boolean closed;
+
+        private RunningServer(EventLoopGroup acceptor, EventLoopGroup worker, List<ServerSock> servers,
+                              List<Proxy> proxies, ServerSock redirectServer, FDs quicFDs, NetEventLoop quicLoop,
+                              Path tempCertFile) {
+            this.acceptor = acceptor;
+            this.worker = worker;
+            this.servers = List.copyOf(servers);
+            this.proxies = List.copyOf(proxies);
+            this.redirectServer = redirectServer;
+            this.quicFDs = quicFDs;
+            this.quicLoop = quicLoop;
+            this.tempCertFile = tempCertFile;
+        }
+
+        public int workerCount() {
+            return worker.list().size();
+        }
+
+        public SelectorEventLoop getQuicLoop() {
+            return quicLoop == null ? null : quicLoop.getSelectorEventLoop();
+        }
+
+        @Override
+        public synchronized void close() throws Exception {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            for (var proxy : proxies) {
+                try {
+                    proxy.stop();
+                } catch (Throwable t) {
+                    Logger.error(LogType.EVENT_LOOP_CLOSE_FAIL, "failed to stop " + proxy.config.getServer(), t);
+                }
+            }
+            if (redirectServer != null) {
+                redirectServer.close();
+            }
+            try {
+                if (quicLoop != null) {
+                    var loop = quicLoop.getSelectorEventLoop();
+                    if (!loop.isClosed()) {
+                        var future = new CompletableFuture<Void>();
+                        loop.runOnLoop(() -> {
+                            try {
+                                for (var server : servers) {
+                                    if (server.channel instanceof QuicheListenerServerSocketFD) {
+                                        server.close();
+                                    }
+                                }
+                                if (quicFDs instanceof QuicheFDs fds) {
+                                    fds.close();
+                                }
+                                future.complete(null);
+                            } catch (Throwable t) {
+                                future.completeExceptionally(t);
+                            }
+                        });
+                        try {
+                            future.get(10, java.util.concurrent.TimeUnit.SECONDS);
+                        } catch (java.util.concurrent.ExecutionException e) {
+                            if (e.getCause() instanceof Exception cause) {
+                                throw cause;
+                            }
+                            throw e;
+                        }
+                    }
+                }
+            } finally {
+                for (var server : servers) {
+                    if (!(server.channel instanceof QuicheListenerServerSocketFD)) {
+                        server.close();
+                    }
+                }
+                if (tempCertFile != null) {
+                    try {
+                        Files.deleteIfExists(tempCertFile);
+                    } catch (IOException ignore) {
+                    }
+                }
+                acceptor.close();
+                worker.close();
+            }
+        }
+    }
+
+    private static ServerSock createQuicServer(SelectorEventLoop loop, IPPort address, FDs fds) throws Exception {
+        var future = new CompletableFuture<ServerSock>();
+        loop.runOnLoop(() -> {
+            try {
+                future.complete(ServerSock.create(address, fds));
+            } catch (Throwable t) {
+                future.completeExceptionally(t);
+            }
+        });
+        try {
+            return future.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (java.util.concurrent.ExecutionException e) {
+            if (e.getCause() instanceof Exception cause) {
+                throw cause;
+            }
+            throw e;
         }
     }
 

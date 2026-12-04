@@ -1,8 +1,8 @@
 package io.vproxy.vproxyx.nexus;
 
 import io.vproxy.base.connection.NetEventLoop;
-import io.vproxy.msquic.wrap.Configuration;
-import io.vproxy.msquic.wrap.Registration;
+import io.vproxy.base.quic.QuicEndpoint;
+import io.vproxy.base.selector.wrap.quic.QuicheFDs;
 
 public class NexusContext {
     public static final int GENERAL_TIMEOUT = 120_000;
@@ -13,21 +13,19 @@ public class NexusContext {
     public final Nexus nexus;
     public final ResHolder resources;
     public final NetEventLoop loop;
-    public final Registration registration;
-    public final Configuration clientConfiguration;
-    public final Configuration serverConfiguration;
+    public final QuicheFDs.ConfigFactory configFactory;
+    public final QuicEndpoint serverEndpoint;
     public final boolean debug;
 
-    public NexusContext(String selfNodeName, Nexus nexus, ResHolder resources, NetEventLoop loop, Registration registration,
-                        Configuration clientConfiguration, Configuration serverConfiguration,
+    public NexusContext(String selfNodeName, Nexus nexus, ResHolder resources, NetEventLoop loop,
+                        QuicheFDs.ConfigFactory configFactory, QuicEndpoint serverEndpoint,
                         boolean debug) {
         this.selfNodeName = selfNodeName;
         this.nexus = nexus;
         this.resources = resources;
         this.loop = loop;
-        this.registration = registration;
-        this.clientConfiguration = clientConfiguration;
-        this.serverConfiguration = serverConfiguration;
+        this.configFactory = configFactory;
+        this.serverEndpoint = serverEndpoint;
         this.debug = debug;
     }
 }

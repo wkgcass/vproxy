@@ -1,29 +1,50 @@
 package io.vproxy.vproxyx.nexus;
 
-import io.vproxy.msquic.MsQuicUtils;
-import io.vproxy.msquic.QuicConnection;
-import io.vproxy.msquic.QuicListenerEventNewConnection;
-import io.vproxy.msquic.callback.ListenerCallback;
-import io.vproxy.msquic.wrap.Listener;
-import io.vproxy.pni.Allocator;
+import io.vproxy.base.quic.QuicConnection;
+import io.vproxy.base.quic.QuicEndpoint;
+import io.vproxy.base.util.LogType;
+import io.vproxy.base.util.Logger;
 
-public class NexusQuicListenerCallback implements ListenerCallback {
+import java.io.IOException;
+import java.util.IdentityHashMap;
+import java.util.Map;
+
+public class NexusQuicListenerCallback implements QuicEndpoint.ConnectionListener {
     private final NexusContext nctx;
+    private final Map<QuicConnection, NexusPeer> peers = new IdentityHashMap<>();
 
     public NexusQuicListenerCallback(NexusContext nctx) {
         this.nctx = nctx;
     }
 
     @Override
-    public int newConnection(Listener listener, QuicListenerEventNewConnection data) {
-        var connHQUIC = data.getConnection();
-        var allocator = Allocator.ofUnsafe();
-        var connQ = new QuicConnection(allocator);
-        connQ.setApi(listener.opts.apiTableQ.getApi());
-        connQ.setHandle(connHQUIC);
+    public void onProgress(QuicConnection connection) {
+        var peer = peers.get(connection);
+        if (peer != null) {
+            peer.progress(connection);
+        }
+    }
 
-        var remote = MsQuicUtils.convertQuicAddrToIPPort(data.getInfo().getRemoteAddress());
+    @Override
+    public void onEstablished(QuicConnection connection) {
+        try {
+            var peer = NexusPeer.createAccepted(nctx, connection);
+            if (peer != null) {
+                peers.put(connection, peer);
+                peer.progress(connection);
+                peer.connected(connection);
+            }
+        } catch (IOException | RuntimeException e) {
+            Logger.error(LogType.CONN_ERROR, "failed to accept Nexus QUIC connection from " + connection.getPeerAddress(), e);
+            connection.initiateClose(0x0a, "failed to authenticate client");
+        }
+    }
 
-        return NexusPeer.createAccepted(nctx, remote, connQ, listener, data, allocator);
+    @Override
+    public void onClosed(QuicConnection connection) {
+        var peer = peers.remove(connection);
+        if (peer != null) {
+            peer.shutdownComplete(connection);
+        }
     }
 }
