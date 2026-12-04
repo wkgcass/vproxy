@@ -6,7 +6,7 @@ import io.vproxy.base.connection.ConnectionOpts
 import io.vproxy.base.connection.ServerSock
 import io.vproxy.base.processor.http1.entity.Header
 import io.vproxy.base.processor.http1.entity.Request
-import io.vproxy.base.selector.wrap.quic.QuicSocketFD
+import io.vproxy.base.selector.wrap.quic.QuicheSocketFD
 import io.vproxy.base.util.LogType
 import io.vproxy.base.util.Logger
 import io.vproxy.base.util.RingBuffer
@@ -30,7 +30,7 @@ import java.util.concurrent.ThreadLocalRandom
 import kotlin.math.max
 
 object StreamHandlers {
-  fun handleAccepted(nctx: NexusContext, peer: NexusPeer, fd: QuicSocketFD) {
+  fun handleAccepted(nctx: NexusContext, peer: NexusPeer, fd: QuicheSocketFD) {
     val conn = Connection.wrap(
       fd, ConnectionOpts().setTimeout(NexusContext.CONTROL_STREAM_TIMEOUT),
       RingBuffer.allocateDirect(16384), RingBuffer.allocateDirect(16384)
@@ -52,9 +52,9 @@ object StreamHandlers {
           return@launch
         }
         if (req.method != "CONNECT") {
-          defer { peer.terminate(fd.stream.opts.connection, "passive control stream") }
+          defer { peer.terminate(fd.connection, "passive control stream") }
           isControlStream = true
-          NexusUtils.setControlStreamPriority(fd.stream.streamQ)
+          NexusUtils.setControlStreamPriority(fd)
           handleControlRequest(nctx, httpconn, req)
           handlePassiveControlStreamLoop(nctx, httpconn)
           return@launch
@@ -153,9 +153,7 @@ object StreamHandlers {
           return resultCallback(400, "$nextNode is not directly linked to ${nctx.nexus.selfNode.name}")
         }
 
-        val quicConn = nextNode.peer.quicConnection ?: return resultCallback(400, "node $nextNode is disconnected")
-
-        val nextFD = QuicSocketFD.newStream(nctx.debug, quicConn)
+        val nextFD = nextNode.peer.openStream()
         nextConn = ConnectableConnection.wrap(
           nextFD, nextNode.peer.remoteAddress.target(), ConnectionOpts().setTimeout(NexusContext.GENERAL_TIMEOUT),
           RingBuffer.allocateDirect(4096), RingBuffer.allocateDirect(4096)
@@ -258,8 +256,8 @@ object StreamHandlers {
     }
   }
 
-  fun handleActiveControlStream(nctx: NexusContext, peer: NexusPeer, fd: QuicSocketFD, sendEstablishMsg: Boolean) {
-    NexusUtils.setControlStreamPriority(fd.stream.streamQ)
+  fun handleActiveControlStream(nctx: NexusContext, peer: NexusPeer, fd: QuicheSocketFD, sendEstablishMsg: Boolean) {
+    NexusUtils.setControlStreamPriority(fd)
 
     val conn: ConnectableConnection
     try {
@@ -275,7 +273,7 @@ object StreamHandlers {
 
     val cosock = CoroutineConnection(nctx.loop, conn)
     nctx.loop.selectorEventLoop.launch {
-      defer { peer.terminate(fd.stream.opts.connection, "active control stream") }
+      defer { peer.terminate(fd.connection, "active control stream") }
 
       try {
         cosock.connect()
@@ -300,7 +298,7 @@ object StreamHandlers {
             Logger.warn(LogType.INVALID_EXTERNAL_DATA, "invalid node name $remoteNode")
             return@launch
           }
-          peer.initialize(fd.stream.opts.connection, remoteNode)
+          peer.initialize(fd.connection, remoteNode)
         }
 
         while (true) {
@@ -353,7 +351,7 @@ object StreamHandlers {
     }
   }
 
-  fun handlePassiveControlStream(nctx: NexusContext, peer: NexusPeer, fd: QuicSocketFD) {
+  fun handlePassiveControlStream(nctx: NexusContext, peer: NexusPeer, fd: QuicheSocketFD) {
     val conn = Connection.wrap(
       fd, ConnectionOpts().setTimeout(NexusContext.CONTROL_STREAM_TIMEOUT),
       RingBuffer.allocateDirect(4096), RingBuffer.allocateDirect(4096)
@@ -361,7 +359,7 @@ object StreamHandlers {
     val cosock = CoroutineConnection(nctx.loop, conn)
     val httpconn = CoroutineHttp1ServerConnection(cosock)
     nctx.loop.selectorEventLoop.launch {
-      defer { peer.terminate(fd.stream.opts.connection, "passive control stream") }
+      defer { peer.terminate(fd.connection, "passive control stream") }
       try {
         val req = httpconn.readRequest()
         if (req == null) {
@@ -386,7 +384,7 @@ object StreamHandlers {
             .build()
         )
 
-        peer.initialize(fd.stream.opts.connection, remoteNode)
+        peer.initialize(fd.connection, remoteNode)
 
         handlePassiveControlStreamLoop(nctx, httpconn)
       } catch (e: Exception) {
