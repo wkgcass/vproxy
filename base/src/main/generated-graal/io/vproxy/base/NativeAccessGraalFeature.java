@@ -41,190 +41,206 @@ public class NativeAccessGraalFeature implements org.graalvm.nativeimage.hosted.
         RuntimeClassInitialization.initializeAtBuildTime(io.vproxy.fubuki.FubukiUpcall.class);
         RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class, MemorySegment.class, MemorySegment.class), PanamaHack.getCriticalOption());
 
-        /* JavaCritical_io_vproxy_msquic_CxPlatExecutionState___getLayoutByteSize */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(long.class), PanamaHack.getCriticalOption());
+        /* vpquiche_config_free */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */));
 
-        /* JavaCritical_io_vproxy_msquic_CxPlatProcessEventLocals___getLayoutByteSize */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(long.class), PanamaHack.getCriticalOption());
+        /* vpquiche_pni_config_set_application_protos */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, ByteBuffer.class /* protocols */, int.class /* off */, int.class /* len */));
 
-        /* JavaCritical_io_vproxy_msquic_MsQuic_open */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(MemoryLayout.class /* io.vproxy.msquic.QuicApiTable.LAYOUT.getClass() */, int.class /* Version */, MemorySegment.class /* returnStatus */, MemorySegment.class /* return */));
+        /* vpquiche_pni_config_load_cert_chain_from_pem_file */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, String.class /* path */));
 
-        /* JavaCritical_io_vproxy_msquic_MsQuic_buildQuicAddr */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(boolean.class, String.class /* addr */, int.class /* port */, MemoryLayout.class /* io.vproxy.msquic.QuicAddr.LAYOUT.getClass() */ /* result */));
+        /* vpquiche_pni_config_load_priv_key_from_pem_file */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, String.class /* path */));
 
-        /* JavaCritical_io_vproxy_msquic_MsQuicMod_openExtra */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(MemoryLayout.class /* io.vproxy.msquic.QuicExtraApiTable.LAYOUT.getClass() */, int.class /* Version */, MemorySegment.class /* returnStatus */));
+        /* vpquiche_pni_config_load_verify_locations_from_file */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, String.class /* path */));
 
-        /* JavaCritical_io_vproxy_msquic_MsQuicMod_INVOKE_LPTHREAD_START_ROUTINE */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* Callback */, MemorySegment.class /* Context */));
+        /* vpquiche_pni_config_verify_peer */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, boolean.class /* verify */));
 
-        /* JavaCritical_io_vproxy_msquic_MsQuicMod2_WorkerThreadInit */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemoryLayout.class /* io.vproxy.msquic.QuicExtraApiTable.LAYOUT.getClass() */ /* api */, MemoryLayout.class /* io.vproxy.msquic.CxPlatProcessEventLocals.LAYOUT.getClass() */ /* CxPlatWorkerThreadLocals */));
+        /* vpquiche_pni_config_apply_transport */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.quiche.QuicheTransportConfig.LAYOUT.getClass() */ /* config */));
 
-        /* JavaCritical_io_vproxy_msquic_MsQuicMod2_WorkerThreadBeforePoll */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemoryLayout.class /* io.vproxy.msquic.QuicExtraApiTable.LAYOUT.getClass() */ /* api */, MemoryLayout.class /* io.vproxy.msquic.CxPlatProcessEventLocals.LAYOUT.getClass() */ /* CxPlatProcessEventLocals */));
+        /* vpquiche_pni_config_enable_pacing */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, boolean.class /* enabled */));
 
-        /* JavaCritical_io_vproxy_msquic_MsQuicMod2_WorkerThreadAfterPoll */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(boolean.class, MemoryLayout.class /* io.vproxy.msquic.QuicExtraApiTable.LAYOUT.getClass() */ /* api */, MemoryLayout.class /* io.vproxy.msquic.CxPlatProcessEventLocals.LAYOUT.getClass() */ /* locals */, int.class /* num */, MemorySegment.class /* events */));
+        /* vpquiche_pni_config_enable_dgram */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, boolean.class /* enabled */, int.class /* receiveQueueLength */, int.class /* sendQueueLength */));
 
-        /* JavaCritical_io_vproxy_msquic_MsQuicMod2_WorkerThreadFinalize */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemoryLayout.class /* io.vproxy.msquic.QuicExtraApiTable.LAYOUT.getClass() */ /* api */, MemoryLayout.class /* io.vproxy.msquic.CxPlatProcessEventLocals.LAYOUT.getClass() */ /* CxPlatWorkerThreadLocals */));
+        /* vpquiche_pni_conn_free */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
 
-        /* graal upcall for io.vproxy.msquic.MsQuicModUpcall */
-        RuntimeClassInitialization.initializeAtBuildTime(io.vproxy.msquic.MsQuicModUpcall.class);
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class), PanamaHack.getCriticalOption());
+        /* vpquiche_pni_conn_recv */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, ByteBuffer.class /* packet */, int.class /* off */, int.class /* len */, int.class /* fromFamily */, ByteBuffer.class /* fromAddress */, int.class /* fromAddressLen */, int.class /* fromPort */, int.class /* fromScope */, int.class /* toFamily */, ByteBuffer.class /* toAddress */, int.class /* toAddressLen */, int.class /* toPort */, int.class /* toScope */));
 
-        /* graal upcall for io.vproxy.msquic.MsQuicUpcall */
-        RuntimeClassInitialization.initializeAtBuildTime(io.vproxy.msquic.MsQuicUpcall.class);
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class, MemorySegment.class, MemorySegment.class), PanamaHack.getCriticalOption());
+        /* vpquiche_pni_conn_send */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, ByteBuffer.class /* out */, int.class /* off */, int.class /* cap */, MemoryLayout.class /* io.vproxy.quiche.QuicheSendInfo.LAYOUT.getClass() */ /* info */));
 
-        /* JavaCritical_io_vproxy_msquic_MsQuicValues_QuicStatusString */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(String.class, int.class /* status */));
+        /* vpquiche_pni_conn_timeout_as_nanos */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
 
-        /* JavaCritical_io_vproxy_msquic_MsQuicValues_QUIC_STATUS_NOT_SUPPORTED */
+        /* vpquiche_pni_conn_source_ids */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, boolean.class /* retired */));
+
+        /* vpquiche_pni_conn_new_scid */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, ByteBuffer.class /* scid */, int.class /* scidLen */, ByteBuffer.class /* resetToken */, int.class /* resetTokenLen */, boolean.class /* retireIfNeeded */, MemorySegment.class /* sequence */));
+
+        /* vpquiche_pni_conn_scids_left */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_pni_conn_on_timeout */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_pni_conn_is_established */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_pni_conn_is_closed */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_pni_conn_is_draining */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_pni_conn_close */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, boolean.class /* application */, long.class /* errorCode */, ByteBuffer.class /* reason */, int.class /* reasonOff */, int.class /* reasonLen */));
+
+        /* vpquiche_pni_conn_stream_send */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, long.class /* streamId */, ByteBuffer.class /* data */, int.class /* off */, int.class /* len */, boolean.class /* fin */, MemorySegment.class /* errorCode */));
+
+        /* vpquiche_pni_conn_stream_recv */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, long.class /* streamId */, ByteBuffer.class /* out */, int.class /* off */, int.class /* cap */, MemorySegment.class /* fin */, MemorySegment.class /* errorCode */));
+
+        /* vpquiche_pni_conn_stream_readable */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, long.class /* streamId */));
+
+        /* vpquiche_pni_conn_stream_readable_next */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_pni_conn_stream_writable_next */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_pni_conn_stream_capacity */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, long.class /* streamId */));
+
+        /* vpquiche_pni_conn_stream_shutdown */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, long.class /* streamId */, int.class /* direction */, long.class /* errorCode */));
+
+        /* vpquiche_pni_conn_stream_priority */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, long.class /* streamId */, byte.class /* urgency */, boolean.class /* incremental */));
+
+        /* vpquiche_pni_conn_peer_streams_left_bidi */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_pni_conn_dgram_max_writable_len */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_pni_conn_dgram_recv_front_len */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_pni_conn_dgram_recv */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, ByteBuffer.class /* out */, int.class /* off */, int.class /* cap */));
+
+        /* vpquiche_pni_conn_dgram_send */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, ByteBuffer.class /* data */, int.class /* off */, int.class /* len */));
+
+        /* vpquiche_pni_conn_application_proto_copy */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, ByteBuffer.class /* out */, int.class /* off */, int.class /* cap */));
+
+        /* vpquiche_pni_conn_peer_cert_len */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_pni_conn_peer_cert_copy */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, ByteBuffer.class /* out */, int.class /* off */, int.class /* cap */));
+
+        /* vpquiche_pni_connection_id_iter_next */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, ByteBuffer.class /* out */, int.class /* off */, int.class /* cap */));
+
+        /* vpquiche_pni_connection_id_iter_free */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_abi_version */
         RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class));
 
-        /* JavaCritical_io_vproxy_msquic_MsQuicValues_QUIC_STATUS_PENDING */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class));
+        /* vpquiche_version */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(String.class));
 
-        /* JavaCritical_io_vproxy_msquic_MsQuicValues_QUIC_ADDRESS_FAMILY_UNSPEC */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class));
+        /* vpquiche_config_new */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(MemoryLayout.class /* io.vproxy.quiche.QuicheConfig.LAYOUT.getClass() */, int.class /* version */));
 
-        /* JavaCritical_io_vproxy_msquic_MsQuicValues_QUIC_ADDRESS_FAMILY_INET */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class));
+        /* vpquiche_pni_connect */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(String.class /* serverName */, ByteBuffer.class /* scid */, int.class /* scidLen */, int.class /* localFamily */, ByteBuffer.class /* localAddress */, int.class /* localAddressLen */, int.class /* localPort */, int.class /* localScope */, int.class /* peerFamily */, ByteBuffer.class /* peerAddress */, int.class /* peerAddressLen */, int.class /* peerPort */, int.class /* peerScope */, MemoryLayout.class /* io.vproxy.quiche.QuicheConfig.LAYOUT.getClass() */ /* config */));
 
-        /* JavaCritical_io_vproxy_msquic_MsQuicValues_QUIC_ADDRESS_FAMILY_INET6 */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class));
+        /* vpquiche_pni_accept */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(ByteBuffer.class /* scid */, int.class /* scidLen */, ByteBuffer.class /* originalDcid */, int.class /* originalDcidLen */, int.class /* localFamily */, ByteBuffer.class /* localAddress */, int.class /* localAddressLen */, int.class /* localPort */, int.class /* localScope */, int.class /* peerFamily */, ByteBuffer.class /* peerAddress */, int.class /* peerAddressLen */, int.class /* peerPort */, int.class /* peerScope */, MemoryLayout.class /* io.vproxy.quiche.QuicheConfig.LAYOUT.getClass() */ /* config */));
 
-        /* JavaCritical_io_vproxy_msquic_QuicAddr___getLayoutByteSize */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(long.class), PanamaHack.getCriticalOption());
+        /* vpquiche_h3_config_new */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(MemoryLayout.class /* io.vproxy.quiche.QuicheH3Config.LAYOUT.getClass() */));
 
-        /* JavaCritical_io_vproxy_msquic_QuicAddr_getFamily */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */));
+        /* vpquiche_pni_header_info */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(ByteBuffer.class /* packet */, int.class /* off */, int.class /* len */, int.class /* localCidLen */, MemoryLayout.class /* io.vproxy.quiche.QuicheHeader.LAYOUT.getClass() */ /* header */, ByteBuffer.class /* token */, int.class /* tokenOff */, int.class /* tokenCap */));
 
-        /* JavaCritical_io_vproxy_msquic_QuicAddr_setFamily */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */, int.class /* family */));
+        /* vpquiche_pni_version_is_supported */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(int.class /* version */));
 
-        /* JavaCritical_io_vproxy_msquic_QuicAddr_getPort */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */));
+        /* vpquiche_pni_negotiate_version */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(ByteBuffer.class /* scid */, int.class /* scidOff */, int.class /* scidLen */, ByteBuffer.class /* dcid */, int.class /* dcidOff */, int.class /* dcidLen */, ByteBuffer.class /* out */, int.class /* outOff */, int.class /* outCap */));
 
-        /* JavaCritical_io_vproxy_msquic_QuicAddr_setPort */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */, int.class /* port */));
+        /* vpquiche_pni_retry */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(ByteBuffer.class /* scid */, int.class /* scidOff */, int.class /* scidLen */, ByteBuffer.class /* dcid */, int.class /* dcidOff */, int.class /* dcidLen */, ByteBuffer.class /* newScid */, int.class /* newScidOff */, int.class /* newScidLen */, ByteBuffer.class /* token */, int.class /* tokenOff */, int.class /* tokenLen */, int.class /* version */, ByteBuffer.class /* out */, int.class /* outOff */, int.class /* outCap */));
 
-        /* JavaCritical_io_vproxy_msquic_QuicAddr_toString */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */, String.class /* str */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicApiTable_close */
+        /* vpquiche_h3_config_free */
         RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */));
 
-        /* JavaCritical_io_vproxy_msquic_QuicApiTable_openRegistration */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(MemoryLayout.class /* io.vproxy.msquic.QuicRegistration.LAYOUT.getClass() */, MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.msquic.QuicRegistrationConfig.LAYOUT.getClass() */ /* Config */, MemorySegment.class /* returnStatus */, MemorySegment.class /* return */));
+        /* vpquiche_pni_h3_config_enable_extended_connect */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, boolean.class /* enabled */));
 
-        /* JavaCritical_io_vproxy_msquic_QuicApiTable_setParam */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, int.class /* Param */, int.class /* BufferLength */, MemorySegment.class /* Buffer */));
+        /* vpquiche_pni_h3_conn_new_with_transport */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.quiche.QuicheConn.LAYOUT.getClass() */ /* quic */));
 
-        /* JavaCritical_io_vproxy_msquic_QuicApiTable_getParam */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, int.class /* Param */, MemorySegment.class /* BufferLength */, MemorySegment.class /* Buffer */));
+        /* vpquiche_pni_h3_conn_free */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
 
-        /* JavaCritical_io_vproxy_msquic_QuicConfiguration_close */
+        /* vpquiche_pni_h3_conn_poll */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.quiche.QuicheConn.LAYOUT.getClass() */ /* quic */, MemorySegment.class /* event */));
+
+        /* vpquiche_pni_h3_send_request_packed */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.quiche.QuicheConn.LAYOUT.getClass() */ /* quic */, ByteBuffer.class /* headers */, int.class /* off */, int.class /* len */, int.class /* count */, boolean.class /* fin */));
+
+        /* vpquiche_pni_h3_send_response_packed */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.quiche.QuicheConn.LAYOUT.getClass() */ /* quic */, long.class /* streamId */, ByteBuffer.class /* headers */, int.class /* off */, int.class /* len */, int.class /* count */, boolean.class /* fin */));
+
+        /* vpquiche_pni_h3_send_body */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.quiche.QuicheConn.LAYOUT.getClass() */ /* quic */, long.class /* streamId */, ByteBuffer.class /* body */, int.class /* off */, int.class /* len */, boolean.class /* fin */));
+
+        /* vpquiche_pni_h3_recv_body */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.quiche.QuicheConn.LAYOUT.getClass() */ /* quic */, long.class /* streamId */, ByteBuffer.class /* out */, int.class /* off */, int.class /* cap */));
+
+        /* vpquiche_pni_h3_send_goaway */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.quiche.QuicheConn.LAYOUT.getClass() */ /* quic */, long.class /* id */));
+
+        /* vpquiche_pni_h3_send_priority_update */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.quiche.QuicheConn.LAYOUT.getClass() */ /* quic */, long.class /* streamId */, byte.class /* urgency */, boolean.class /* incremental */));
+
+        /* vpquiche_pni_h3_take_last_priority_update */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, long.class /* streamId */, ByteBuffer.class /* out */, int.class /* off */, int.class /* cap */, MemorySegment.class /* used */));
+
+        /* vpquiche_pni_h3_dgram_enabled_by_peer */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.quiche.QuicheConn.LAYOUT.getClass() */ /* quic */));
+
+        /* vpquiche_pni_h3_event_type */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_pni_h3_event_reset_error */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_pni_h3_event_headers_has_more_frames */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
+        /* vpquiche_pni_h3_event_copy_headers */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, ByteBuffer.class /* out */, int.class /* off */, int.class /* cap */, MemorySegment.class /* used */));
+
+        /* vpquiche_h3_event_free */
         RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicConfiguration_loadCredential */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.msquic.QuicCredentialConfig.LAYOUT.getClass() */ /* CredConfig */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicConnection_close */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicConnection_shutdown */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */, int.class /* Flags */, long.class /* ErrorCode */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicConnection_start */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.msquic.QuicConfiguration.LAYOUT.getClass() */ /* Conf */, int.class /* Family */, String.class /* ServerName */, int.class /* ServerPort */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicConnection_setConfiguration */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.msquic.QuicConfiguration.LAYOUT.getClass() */ /* Conf */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicConnection_sendResumptionTicket */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, int.class /* Flags */, int.class /* DataLength */, MemorySegment.class /* ResumptionData */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicConnection_openStream */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(MemoryLayout.class /* io.vproxy.msquic.QuicStream.LAYOUT.getClass() */, MemorySegment.class /* self */, int.class /* Flags */, MemorySegment.class /* Handler */, MemorySegment.class /* Context */, MemorySegment.class /* returnStatus */, MemorySegment.class /* return */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicConnection_sendDatagram */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.msquic.QuicBuffer.LAYOUT.getClass() */ /* Buffers */, int.class /* BufferCount */, int.class /* Flags */, MemorySegment.class /* ClientSendContext */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicConnection_resumptionTicketValidationComplete */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, boolean.class /* Result */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicConnection_certificateValidationComplete */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, boolean.class /* Result */, int.class /* TlsAlert */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicExtraApiTable_EventLoopThreadDispatcherSet */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, MemorySegment.class /* dispatcher */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicExtraApiTable_ThreadGetCur */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, MemorySegment.class /* Thread */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicExtraApiTable_ThreadSetIsWorker */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */, boolean.class /* isWorker */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicListener_close */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicListener_start */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, MemorySegment.class /* AlpnBuffers */, int.class /* AlpnBufferCount */, MemoryLayout.class /* io.vproxy.msquic.QuicAddr.LAYOUT.getClass() */ /* Addr */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicListener_stop */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicObjectBase_setContext */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */, MemorySegment.class /* Context */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicObjectBase_getContext */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(MemorySegment.class, MemorySegment.class /* self */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicObjectBase_setCallbackHandler */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */, MemorySegment.class /* Handler */, MemorySegment.class /* Context */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicObjectBase_setParam */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, int.class /* Param */, int.class /* BufferLength */, MemorySegment.class /* Buffer */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicObjectBase_getParam */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, int.class /* Param */, MemorySegment.class /* BufferLength */, MemorySegment.class /* Buffer */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicRegistration_close */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicRegistration_shutdown */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */, int.class /* Flags */, long.class /* ErrorCode */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicRegistration_openConfiguration */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(MemoryLayout.class /* io.vproxy.msquic.QuicConfiguration.LAYOUT.getClass() */, MemorySegment.class /* self */, MemorySegment.class /* AlpnBuffers */, int.class /* AlpnBufferCount */, MemoryLayout.class /* io.vproxy.msquic.QuicSettings.LAYOUT.getClass() */ /* Settings */, MemorySegment.class /* Context */, MemorySegment.class /* returnStatus */, MemorySegment.class /* return */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicRegistration_openListener */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(MemoryLayout.class /* io.vproxy.msquic.QuicListener.LAYOUT.getClass() */, MemorySegment.class /* self */, MemorySegment.class /* Handler */, MemorySegment.class /* Context */, MemorySegment.class /* returnStatus */, MemorySegment.class /* return */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicRegistration_openConnection */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(MemoryLayout.class /* io.vproxy.msquic.QuicConnection.LAYOUT.getClass() */, MemorySegment.class /* self */, MemorySegment.class /* Handler */, MemorySegment.class /* Context */, MemorySegment.class /* returnStatus */, MemorySegment.class /* return */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicStream_close */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicStream_start */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, int.class /* Flags */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicStream_shutdown */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, int.class /* Flags */, long.class /* ErrorCode */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicStream_send */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.msquic.QuicBuffer.LAYOUT.getClass() */ /* Buffers */, int.class /* BufferCount */, int.class /* Flags */, MemorySegment.class /* ClientSendContext */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicStream_receiveComplete */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(void.class, MemorySegment.class /* self */, long.class /* BufferLength */));
-
-        /* JavaCritical_io_vproxy_msquic_QuicStream_receiveSetEnabled */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildCriticalFunctionDescriptor(int.class, MemorySegment.class /* self */, boolean.class /* IsEnabled */));
 
         /* Java_io_vproxy_vfd_posix_PosixNative_aeReadable */
         RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(), PanamaHack.getCriticalOption());
@@ -249,9 +265,6 @@ public class NativeAccessGraalFeature implements org.graalvm.nativeimage.hosted.
         /* Java_io_vproxy_vfd_posix_PosixNative_aeGetFired */
         RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(long.class /* ae */), PanamaHack.getCriticalOption());
 
-        /* Java_io_vproxy_vfd_posix_PosixNative_aeGetFiredExtra */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(long.class /* ae */), PanamaHack.getCriticalOption());
-
         /* Java_io_vproxy_vfd_posix_PosixNative_aeApiPoll */
         RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(long.class /* ae */, long.class /* wait */));
         RuntimeReflection.registerAllConstructors(java.io.IOException.class);
@@ -265,9 +278,6 @@ public class NativeAccessGraalFeature implements org.graalvm.nativeimage.hosted.
         for (var CONS : java.io.IOException.class.getConstructors()) {
             RuntimeReflection.register(CONS);
         }
-
-        /* Java_io_vproxy_vfd_posix_PosixNative_aeGetFiredExtraNum */
-        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(long.class /* ae */), PanamaHack.getCriticalOption());
 
         /* Java_io_vproxy_vfd_posix_PosixNative_aeCreateFileEvent */
         RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(long.class /* ae */, int.class /* fd */, int.class /* mask */), PanamaHack.getCriticalOption());
@@ -620,6 +630,13 @@ public class NativeAccessGraalFeature implements org.graalvm.nativeimage.hosted.
             RuntimeReflection.register(CONS);
         }
 
+        /* Java_io_vproxy_vfd_windows_WindowsNative_updateConnectContext */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemoryLayout.class /* io.vproxy.vfd.windows.SOCKET.LAYOUT.getClass() */ /* socket */), PanamaHack.getCriticalOption());
+        RuntimeReflection.registerAllConstructors(java.io.IOException.class);
+        for (var CONS : java.io.IOException.class.getConstructors()) {
+            RuntimeReflection.register(CONS);
+        }
+
         /* Java_io_vproxy_vfd_windows_WindowsNative_tcpConnect */
         RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemoryLayout.class /* io.vproxy.vfd.windows.VIOContext.LAYOUT.getClass() */ /* ctx */, boolean.class /* v4 */, MemoryLayout.class /* io.vproxy.vfd.posix.SocketAddressUnion.LAYOUT.getClass() */ /* addr */), PanamaHack.getCriticalOption());
         RuntimeReflection.registerAllConstructors(java.io.IOException.class);
@@ -669,6 +686,13 @@ public class NativeAccessGraalFeature implements org.graalvm.nativeimage.hosted.
             RuntimeReflection.register(CONS);
         }
 
+        /* Java_io_vproxy_vfd_windows_WindowsNative_shutdownOutput */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemoryLayout.class /* io.vproxy.vfd.windows.SOCKET.LAYOUT.getClass() */ /* socket */), PanamaHack.getCriticalOption());
+        RuntimeReflection.registerAllConstructors(java.io.IOException.class);
+        for (var CONS : java.io.IOException.class.getConstructors()) {
+            RuntimeReflection.register(CONS);
+        }
+
         /* Java_io_vproxy_vfd_windows_WindowsNative_writeFile */
         RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemoryLayout.class /* io.vproxy.vfd.windows.VIOContext.LAYOUT.getClass() */ /* ctx */), PanamaHack.getCriticalOption());
         RuntimeReflection.registerAllConstructors(java.io.IOException.class);
@@ -685,4 +709,4 @@ public class NativeAccessGraalFeature implements org.graalvm.nativeimage.hosted.
     }
 }
 // metadata.generator-version: pni 22.0.0.20
-// sha256:a3f45507001a8b424ea5961244d78065cd208ed0d5b6b86a0a429d79f4809e02
+// sha256:4922afc1b3183e88afef0103150cb2dc4bcfc574b22c83e535b807ecaacc12f5

@@ -22,7 +22,7 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_windows_WindowsNative_cancelIo(PNIEnv_v
 
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_windows_WindowsNative_acceptEx(PNIEnv_bool * env, SOCKET listenSocket, VIOContext * socketContext) {
     int dummy;
-    BOOL ok = AcceptEx(
+    BOOL ok = GetAcceptEx()(
         listenSocket,
         socketContext->socket,
         socketContext->buffers[0].buf,
@@ -52,25 +52,38 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_windows_WindowsNative_updateAcceptConte
     return 0;
 }
 
+JNIEXPORT int JNICALL Java_io_vproxy_vfd_windows_WindowsNative_updateConnectContext(PNIEnv_void * env, SOCKET socket) {
+    int ret = setsockopt(socket, SOL_SOCKET, SO_UPDATE_CONNECT_CONTEXT, NULL, 0);
+    if (ret == SOCKET_ERROR) {
+        SetLastError(WSAGetLastError());
+        return throwIOExceptionBasedOnErrno(env);
+    }
+    return 0;
+}
+
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_windows_WindowsNative_tcpConnect(PNIEnv_bool * env, VIOContext * ctx, uint8_t v4, SocketAddressUnion * addr) {
-    v_sockaddr* name;
+    v_sockaddr* name = (v_sockaddr*)&ctx->addr;
     int nameSize;
     if (v4) {
         v_sockaddr_in v4name;
         j2cSockAddrIPv4(&v4name, 0, 0);
-        v_bind(ctx->socket, (v_sockaddr*)&v4name, sizeof(v4name));
+        if (v_bind(ctx->socket, (v_sockaddr*)&v4name, sizeof(v4name)) < 0) {
+            return throwIOExceptionBasedOnErrno(env);
+        }
 
-        j2cSockAddrIPv4(&v4name, addr->v4.ip, addr->v4.port);
-        name = (v_sockaddr*)&v4name;
-        nameSize = sizeof(v4name);
+        j2cSockAddrIPv4((v_sockaddr_in*)name, addr->v4.ip, addr->v4.port);
+        nameSize = sizeof(v_sockaddr_in);
     } else {
         v_sockaddr_in6 v6name;
         j2cSockAddrIPv6(&v6name, "::", 0);
-        v_bind(ctx->socket, (v_sockaddr*)&v6name, sizeof(v6name));
+        if (v_bind(ctx->socket, (v_sockaddr*)&v6name, sizeof(v6name)) < 0) {
+            return throwIOExceptionBasedOnErrno(env);
+        }
 
-        j2cSockAddrIPv6(&v6name, addr->v6.ip, addr->v6.port);
-        name = (v_sockaddr*)&v6name;
-        nameSize = sizeof(v6name);
+        if (j2cSockAddrIPv6((v_sockaddr_in6*)name, addr->v6.ip, addr->v6.port) != 0) {
+            return throwIOExceptionBasedOnErrno(env);
+        }
+        nameSize = sizeof(v_sockaddr_in6);
     }
 
     BOOL ok = GetConnectEx()(
@@ -83,10 +96,12 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_windows_WindowsNative_tcpConnect(PNIEnv
         (LPOVERLAPPED)&ctx->overlapped
     );
     if (!ok) {
-        if (WSAGetLastError() == WSA_IO_PENDING) {
+        int error = WSAGetLastError();
+        if (error == WSA_IO_PENDING) {
             env->return_ = 0;
             return 0;
         }
+        SetLastError(error);
         return throwIOExceptionBasedOnErrno(env);
     }
     env->return_ = 1;
@@ -173,18 +188,16 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_windows_WindowsNative_wsaSend(PNIEnv_in
 }
 
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_windows_WindowsNative_wsaSendTo(PNIEnv_int * env, VIOContext * ctx, uint8_t v4, SocketAddressUnion * addr) {
-    v_sockaddr* name;
+    v_sockaddr* name = (v_sockaddr*)&ctx->addr;
     int nameSize;
     if (v4) {
-        v_sockaddr_in v4name;
-        j2cSockAddrIPv4(&v4name, addr->v4.ip, addr->v4.port);
-        name = (v_sockaddr*)&v4name;
-        nameSize = sizeof(v4name);
+        j2cSockAddrIPv4((v_sockaddr_in*)name, addr->v4.ip, addr->v4.port);
+        nameSize = sizeof(v_sockaddr_in);
     } else {
-        v_sockaddr_in6 v6name;
-        j2cSockAddrIPv6(&v6name, addr->v6.ip, addr->v6.port);
-        name = (v_sockaddr*)&v6name;
-        nameSize = sizeof(v6name);
+        if (j2cSockAddrIPv6((v_sockaddr_in6*)name, addr->v6.ip, addr->v6.port) != 0) {
+            return throwIOExceptionBasedOnErrno(env);
+        }
+        nameSize = sizeof(v_sockaddr_in6);
     }
 
     int nSent = 0;
@@ -194,8 +207,19 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_windows_WindowsNative_wsaSendTo(PNIEnv_
         name, nameSize, &ctx->overlapped, NULL
     );
     if (err < 0) {
-        return throwIOExceptionBasedOnErrno(env);
+        if (WSAGetLastError() == WSA_IO_PENDING) {
+            env->return_ = 0;
+            return 0;
+        }
+        char message[256];
+        _snprintf(message, sizeof(message),
+                  "WSASendTo failed: error=%d, socket=%llu, family=%d, address_length=%d, v4=%u",
+                  WSAGetLastError(), (unsigned long long)ctx->socket,
+                  (int)name->sa_family, nameSize, (unsigned)v4);
+        message[sizeof(message) - 1] = 0;
+        return throwIOException(env, message);
     }
+    env->return_ = nSent;
     return 0;
 }
 
@@ -204,6 +228,15 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_windows_WindowsNative_wsaSendDisconnect
     buf.len = 0;
     int err = WSASendDisconnect(socket, &buf);
     if (err < 0) {
+        return throwIOExceptionBasedOnErrno(env);
+    }
+    return 0;
+}
+
+JNIEXPORT int JNICALL Java_io_vproxy_vfd_windows_WindowsNative_shutdownOutput(PNIEnv_void * env, SOCKET socket) {
+    int err = shutdown(socket, SD_SEND);
+    if (err == SOCKET_ERROR) {
+        SetLastError(WSAGetLastError());
         return throwIOExceptionBasedOnErrno(env);
     }
     return 0;
@@ -243,4 +276,4 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_windows_WindowsNative_convertAddress(PN
 }
 #endif
 // metadata.generator-version: pni 22.0.0.17
-// sha256:de8dabb11987a65aae53ca0cc48dfa6284059ead90e2758f6d936655f82f311f
+// sha256:805de65bc6542f58803c25ef5e9335882c40aba790fc17a45b244ca44901c905
