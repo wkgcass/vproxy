@@ -64,6 +64,7 @@ public class Connection implements NetFlowRecorder {
     // reduce the chance of setting OP_WRITE
     // and may gain some performance
     class OutBufferETHandler implements RingBufferETHandler {
+
         @Override
         public void readableET() {
             assert Logger.lowLevelDebug("readableET triggered " + Connection.this);
@@ -130,6 +131,9 @@ public class Connection implements NetFlowRecorder {
                         eventLoop.getSelectorEventLoop().rmOps(channel, EventSet.write());
                     } catch (CancelledKeyException ignore) {
                         // if the key is invalid, there's no need to remove OP_WRITE
+                    }
+                    if (writeClosed) {
+                        closeWrite();
                     }
                 }
             }
