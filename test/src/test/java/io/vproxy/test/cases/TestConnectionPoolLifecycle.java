@@ -3,14 +3,25 @@ package io.vproxy.test.cases;
 import io.vproxy.base.Config;
 import io.vproxy.base.component.pool.*;
 import io.vproxy.base.connection.*;
+import io.vproxy.base.selector.Handler;
+import io.vproxy.base.selector.HandlerContext;
 import io.vproxy.base.selector.SelectorEventLoop;
 import io.vproxy.base.util.RingBuffer;
+import io.vproxy.base.util.thread.VProxyThread;
 import io.vproxy.base.util.time.TimeQueue;
 import io.vproxy.test.tool.TestClockFDs;
 import io.vproxy.test.tool.TestConnectionInput;
+import io.vproxy.vfd.EventSet;
+import io.vproxy.vfd.IPPort;
+import io.vproxy.vfd.jdk.ChannelFDs;
+import io.vproxy.vfd.jdk.SocketChannelFD;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.channels.ClosedSelectorException;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -193,6 +204,121 @@ public class TestConnectionPoolLifecycle {
         try (var f = new Fixture()) {
             f.loop.close(); f.pool.close();
             assertTrue(f.created.getFirst().isClosed()); assertEquals(0, f.retainedConnections());
+        }
+    }
+
+    @Test public void removingDeferredRegistrationReleasesEventLoop() throws Exception {
+        try (var listener = ServerSocketChannel.open();
+             var client = SocketChannel.open();
+             var loop = SelectorEventLoop.open(ChannelFDs.get())) {
+            listener.bind(new InetSocketAddress("127.0.0.1", 0));
+            client.connect(listener.getLocalAddress());
+            try (var server = listener.accept()) {
+                var fd = new SocketChannelFD(client);
+                var conn = ConnectableConnection.wrap(fd, IPPort.from(client.getRemoteAddress()),
+                    new ConnectionOpts(), RingBuffer.allocate(128), RingBuffer.allocate(128));
+                var net = new NetEventLoop(loop);
+                int[] removed = {0};
+                var handler = new ConnectableConnectionHandler() {
+                    public void connected(ConnectableConnectionHandlerContext ctx) { }
+                    public void readable(ConnectionHandlerContext ctx) { }
+                    public void writable(ConnectionHandlerContext ctx) { }
+                    public void exception(ConnectionHandlerContext ctx, IOException e) { }
+                    public void remoteClosed(ConnectionHandlerContext ctx) { }
+                    public void closed(ConnectionHandlerContext ctx) { }
+                    public void removed(ConnectionHandlerContext ctx) { ++removed[0]; }
+                };
+                try {
+                    net.addConnectableConnection(conn, null, handler);
+                    net.removeConnection(conn);
+                    net.addConnectableConnection(conn, null, handler);
+                    loop.selector.selectNow();
+                    net.removeConnection(conn);
+                    assertNull("canceling a deferred add must release the connection", conn.getEventLoop());
+                    assertEquals(2, removed[0]);
+                    net.addConnectableConnection(conn, null, handler);
+                    assertSame(net, conn.getEventLoop());
+                } finally {
+                    conn.close();
+                }
+            }
+        }
+    }
+
+    @Test public void removingDeferredRegistrationRejectsAddPromise() throws Exception {
+        try (var listener = ServerSocketChannel.open();
+             var client = SocketChannel.open();
+             var loop = SelectorEventLoop.open(ChannelFDs.get())) {
+            listener.bind(new InetSocketAddress("127.0.0.1", 0));
+            client.connect(listener.getLocalAddress());
+            try (var server = listener.accept()) {
+                var fd = new SocketChannelFD(client);
+                var handler = new Handler<SocketChannelFD>() {
+                    public void accept(HandlerContext<SocketChannelFD> ctx) { }
+                    public void connected(HandlerContext<SocketChannelFD> ctx) { }
+                    public void readable(HandlerContext<SocketChannelFD> ctx) { }
+                    public void writable(HandlerContext<SocketChannelFD> ctx) { }
+                    public void removed(HandlerContext<SocketChannelFD> ctx) { }
+                };
+                try {
+                    assertNull(loop.add(fd, EventSet.read(), null, handler));
+                    loop.remove(fd);
+                    var adding = loop.add(fd, EventSet.read(), null, handler);
+                    assertNotNull("re-adding a canceled key must be deferred", adding);
+                    loop.selector.selectNow();
+                    loop.remove(fd);
+                    var result = new AtomicReference<Throwable>();
+                    adding.setHandler((v, e) -> result.set(e));
+                    assertTrue("canceling a deferred add must reject its promise", result.get() instanceof IOException);
+                } finally {
+                    fd.close();
+                }
+            }
+        }
+    }
+
+    @Test public void closingLoopRejectsDeferredAddPromise() throws Exception {
+        for (boolean running : new boolean[]{false, true}) {
+            try (var listener = ServerSocketChannel.open();
+                 var client = SocketChannel.open()) {
+                listener.bind(new InetSocketAddress("127.0.0.1", 0));
+                client.connect(listener.getLocalAddress());
+                try (var server = listener.accept()) {
+                    var loop = SelectorEventLoop.open(ChannelFDs.get());
+                    var fd = new SocketChannelFD(client);
+                    var handler = new Handler<SocketChannelFD>() {
+                        public void accept(HandlerContext<SocketChannelFD> ctx) { }
+                        public void connected(HandlerContext<SocketChannelFD> ctx) { }
+                        public void readable(HandlerContext<SocketChannelFD> ctx) { }
+                        public void writable(HandlerContext<SocketChannelFD> ctx) { }
+                        public void removed(HandlerContext<SocketChannelFD> ctx) { }
+                    };
+                    try {
+                        assertNull(loop.add(fd, EventSet.read(), null, handler));
+                        loop.remove(fd);
+                        var adding = loop.add(fd, EventSet.read(), null, handler);
+                        assertNotNull("re-adding a canceled key must be deferred", adding);
+                        var result = new AtomicReference<Throwable>();
+                        adding.setHandler((v, e) -> result.set(e));
+                        if (running) {
+                            // keep the add deferred: hold the loop (outside its lock) until close() is requested
+                            loop.setBeforePoll(() -> {
+                                while (!loop.isClosed()) {
+                                    Thread.onSpinWait();
+                                }
+                                return -1;
+                            });
+                            loop.loop(r -> VProxyThread.create(r, "closing-loop-test"));
+                        }
+                        loop.close();
+                        assertTrue("running=" + running + ": closing the loop must reject a deferred add",
+                            result.get() instanceof ClosedSelectorException);
+                    } finally {
+                        loop.close();
+                        fd.close();
+                    }
+                }
+            }
         }
     }
 }
