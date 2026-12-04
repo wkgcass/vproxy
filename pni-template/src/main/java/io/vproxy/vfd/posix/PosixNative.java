@@ -33,16 +33,10 @@ interface PNIPosixNative {
     @LinkerOption.Critical
     MemorySegment aeGetFired(long ae);
 
-    @LinkerOption.Critical
-    MemorySegment aeGetFiredExtra(long ae);
-
     int aeApiPoll(long ae, long wait) throws IOException;
 
     @LinkerOption.Critical
     int aeApiPollNow(long ae) throws IOException;
-
-    @LinkerOption.Critical
-    int aeGetFiredExtraNum(long ae);
 
     @LinkerOption.Critical
     void aeCreateFileEvent(long ae, int fd, int mask);

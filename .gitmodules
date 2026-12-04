@@ -1,8 +1,3 @@
-[submodule "submodules/msquic-java"]
-	path = submodules/msquic-java
-	url = https://github.com/wkgcass/msquic-java
-	branch = panama
-
 [submodule "submodules/fubuki"]
 	path = submodules/fubuki
 	url = https://github.com/wkgcass/fubuki
@@ -17,3 +12,6 @@
 	path = submodules/vpxdp
 	url = https://github.com/vproxy-tools/vpxdp
 	branch = master
+[submodule "submodules/quiche"]
+	path = submodules/quiche
+	url = https://github.com/cloudflare/quiche.git
