@@ -75,6 +75,7 @@ public class SelectorEventLoop implements AutoCloseable {
     private final Lock CLOSE_LOCK;
     private volatile boolean closing = false;
     private List<Tuple<FD, RegisterData>> THE_KEY_SET_BEFORE_SELECTOR_CLOSE;
+    private List<AddFdData> THE_DEFERRED_ADDS_BEFORE_SELECTOR_CLOSE;
 
     private BeforePollCallback beforePollCallback = null;
     private FinalizerCallback finalizerCallback = null;
@@ -286,7 +287,23 @@ public class SelectorEventLoop implements AutoCloseable {
                 triggerRemovedCallback(channel, att);
             }
         }
+        failDeferredAddsOnClose();
         runFinalizer();
+    }
+
+    private void failDeferredAddsOnClose() {
+        List<AddFdData> deferred;
+        //noinspection unused
+        try (var unused = CLOSE_LOCK.lock()) {
+            deferred = THE_DEFERRED_ADDS_BEFORE_SELECTOR_CLOSE;
+            THE_DEFERRED_ADDS_BEFORE_SELECTOR_CLOSE = null;
+        }
+        if (deferred == null) {
+            return;
+        }
+        for (var data : deferred) {
+            data.callback.failed(new ClosedSelectorException());
+        }
     }
 
     @Blocking // will block until the loop actually starts
@@ -577,27 +594,42 @@ public class SelectorEventLoop implements AutoCloseable {
             return;
         }
 
+        var deferred = new ArrayList<AddFdData>(1);
         //noinspection unused
         try (var x = channelRegisteringLock.lock()) {
-            channelsToBeRegisteredStep1.removeIf(e -> e.channel == channel);
-            channelsToBeRegisteredStep2.removeIf(e -> e.channel == channel);
+            channelsToBeRegisteredStep1.removeIf(e -> {
+                if (e.channel != channel) return false;
+                deferred.add(e);
+                return true;
+            });
+            channelsToBeRegisteredStep2.removeIf(e -> {
+                if (e.channel != channel) return false;
+                deferred.add(e);
+                return true;
+            });
         }
 
-        RegisterData att;
+        RegisterData att = null;
 
         // synchronize the channel
         // to prevent it being canceled from multiple threads
         synchronized (channel) {
-            if (!selector.isRegistered(channel))
-                return;
-            att = (RegisterData) selector.attachment(channel);
+            if (selector.isRegistered(channel)) {
+                att = (RegisterData) selector.attachment(channel);
+            }
         }
 
-        selector.remove(channel);
-        if (needWake()) {
-            wakeup();
+        if (att != null) {
+            selector.remove(channel);
+            if (needWake()) {
+                wakeup();
+            }
+            triggerRemovedCallback(channel, att);
         }
-        triggerRemovedCallback(channel, att);
+        for (var data : deferred) {
+            triggerRemovedCallback(channel, data.registerData);
+            data.callback.failed(new IOException("channel " + channel + " removed before being registered"));
+        }
     }
 
     @ThreadSafe
@@ -652,12 +684,15 @@ public class SelectorEventLoop implements AutoCloseable {
                 }
                 break;
             }
+            THE_DEFERRED_ADDS_BEFORE_SELECTOR_CLOSE = new ArrayList<>();
             AddFdData add;
             while ((add = channelsToBeRegisteredStep1.poll()) != null) {
                 THE_KEY_SET_BEFORE_SELECTOR_CLOSE.add(new Tuple<>(add.channel, add.registerData));
+                THE_DEFERRED_ADDS_BEFORE_SELECTOR_CLOSE.add(add);
             }
             while ((add = channelsToBeRegisteredStep2.poll()) != null) {
                 THE_KEY_SET_BEFORE_SELECTOR_CLOSE.add(new Tuple<>(add.channel, add.registerData));
+                THE_DEFERRED_ADDS_BEFORE_SELECTOR_CLOSE.add(add);
             }
             selector.close();
         }
@@ -675,12 +710,21 @@ public class SelectorEventLoop implements AutoCloseable {
             runningThread = this.runningThread;
             if (runningThread == null || runningThread == Thread.currentThread()) {
                 closeSelectorLocked();
-                return;
+            } else {
+                try {
+                    selector.wakeup();
+                } catch (ClosedSelectorException ignore) {
+                }
             }
-            try {
-                selector.wakeup();
-            } catch (ClosedSelectorException ignore) {
-            }
+        }
+        if (runningThread == null) {
+            // the loop is not running, so release() will not be called,
+            // fail the deferred adds here, outside the lock
+            failDeferredAddsOnClose();
+            return;
+        }
+        if (runningThread == Thread.currentThread()) {
+            return;
         }
 
         try {
