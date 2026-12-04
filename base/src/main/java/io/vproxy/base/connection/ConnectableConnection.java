@@ -1,6 +1,7 @@
 package io.vproxy.base.connection;
 
 import io.vproxy.base.selector.SelectorEventLoop;
+import io.vproxy.base.selector.wrap.quic.QuicheDelegateSocketFD;
 import io.vproxy.base.selector.wrap.udp.UDPBasedFDs;
 import io.vproxy.base.selector.wrap.udp.UDPFDs;
 import io.vproxy.base.util.LogType;
@@ -25,7 +26,11 @@ public class ConnectableConnection extends Connection {
                                                 RingBuffer inBuffer, RingBuffer outBuffer) throws IOException {
         try {
             channel.configureBlocking(false);
-            channel.connect(remote);
+            if (channel instanceof QuicheDelegateSocketFD quic && opts.getServerName() != null) {
+                quic.connect(opts.getServerName(), remote);
+            } else {
+                channel.connect(remote);
+            }
             return new ConnectableConnection(channel, remote, opts, inBuffer, outBuffer);
         } catch (IOException e) {
             channel.close();
@@ -86,7 +91,11 @@ public class ConnectableConnection extends Connection {
                                              RingBuffer inBuffer,
                                              RingBuffer outBuffer) throws IOException {
         if (!socketFD.isConnected()) {
-            socketFD.connect(remote);
+            if (socketFD instanceof QuicheDelegateSocketFD quic && opts.getServerName() != null) {
+                quic.connect(opts.getServerName(), remote);
+            } else {
+                socketFD.connect(remote);
+            }
         }
         return new ConnectableConnection(socketFD, remote, opts, inBuffer, outBuffer);
     }

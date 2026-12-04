@@ -35,6 +35,8 @@ module io.vproxy.base {
     exports io.vproxy.base.processor.httpbin.frame;
     exports io.vproxy.base.processor.httpbin.hpack;
     exports io.vproxy.base.prometheus;
+    exports io.vproxy.base.quic;
+    exports io.vproxy.base.quic.h3;
     exports io.vproxy.base.protocol;
     exports io.vproxy.base.redis;
     exports io.vproxy.base.redis.application;
@@ -84,9 +86,6 @@ module io.vproxy.base {
     exports io.vproxy.commons.graph;
     exports io.vproxy.commons.util;
     exports io.vproxy.fubuki;
-    exports io.vproxy.msquic.callback;
-    exports io.vproxy.msquic.wrap;
-    exports io.vproxy.msquic;
     exports io.vproxy.vfd;
     exports io.vproxy.vfd.abs;
     exports io.vproxy.vfd.jdk;

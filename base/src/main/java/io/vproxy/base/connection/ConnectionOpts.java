@@ -8,6 +8,7 @@ public class ConnectionOpts {
     private int timeout = Config.tcpTimeout;
     private int connectTimeout = Config.tcpConnectTimeout;
     private FDs fds;
+    private String serverName;
 
     public static ConnectionOpts getDefault() {
         return DefaultConnectionOpts.defaultConnectionOpts;
@@ -39,6 +40,15 @@ public class ConnectionOpts {
         return connectTimeout;
     }
 
+    public ConnectionOpts setServerName(String serverName) {
+        this.serverName = serverName;
+        return this;
+    }
+
+    public String getServerName() {
+        return serverName;
+    }
+
     public FDs getFds() {
         if (fds == null)
             return FDProvider.get().getProvided();
@@ -59,6 +69,16 @@ final class DefaultConnectionOpts extends ConnectionOpts {
 
     @Override
     public ConnectionOpts setConnectTimeout(int connectTimeout) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public ConnectionOpts setFDs(FDs fds) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public ConnectionOpts setServerName(String serverName) {
         throw new UnsupportedOperationException();
     }
 }
