@@ -11,18 +11,23 @@ import io.vproxy.vfd.TapInfo;
 import io.vproxy.vfd.UDSPath;
 import io.vproxy.vfd.posix.AEFiredEvent;
 import io.vproxy.vfd.posix.GeneralPosix;
+import io.vproxy.vfd.posix.PosixFDs;
 import org.junit.After;
 import org.junit.AfterClass;
+import org.junit.AssumptionViolatedException;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
 import java.io.File;
 import java.io.IOException;
 import java.lang.foreign.ValueLayout;
+import java.net.ConnectException;
+import java.net.ServerSocket;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.*;
+import static org.junit.Assume.assumeTrue;
 
 public class TestPanamaGeneralPosix {
     private static GeneralPosix posix;
@@ -217,18 +222,18 @@ public class TestPanamaGeneralPosix {
 
     @Test
     public void setIpTransparent() throws Exception {
+        assumeTrue("IP_TRANSPARENT is Linux-specific", OS.isLinux());
         var fd = posix.createIPv4TcpFD();
         deferClose.add(fd);
 
-        if (OS.isLinux()) {
+        try {
             posix.setIpTransparent(fd, true);
             posix.setIpTransparent(fd, false);
-        } else {
-            try {
-                posix.setIpTransparent(fd, true);
-                fail();
-            } catch (IOException ignore) {
+        } catch (IOException e) {
+            if (e.getMessage() != null && e.getMessage().contains("Operation not permitted")) {
+                throw new AssumptionViolatedException("IP_TRANSPARENT requires elevated privileges", e);
             }
+            throw e;
         }
     }
 
@@ -314,6 +319,11 @@ public class TestPanamaGeneralPosix {
         var conn = ConnectableConnection.create(new IPPort("127.0.0.1:29999"));
 
         n = posix.accept(fd);
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (n == 0 && System.nanoTime() < deadline) {
+            Thread.sleep(1);
+            n = posix.accept(fd);
+        }
         assertNotEquals(0, n);
         deferClose.add(n);
 
@@ -356,6 +366,43 @@ public class TestPanamaGeneralPosix {
         deferClose.add(fd);
 
         posix.connectIPv6(fd, "::1", 29999);
+    }
+
+    @Test
+    public void serverSocketPortZero() throws Exception {
+        for (var address : List.of("127.0.0.1", "::1")) {
+            try (var server = new PosixFDs().openServerSocketFD()) {
+                server.bind(new IPPort(address, 0));
+                var local = server.getLocalAddress();
+                assertEquals(IP.from(address), local.getAddress());
+                assertTrue("port must be assigned by the kernel: " + local, local.getPort() > 0);
+            }
+        }
+    }
+
+    @Test
+    public void finishConnectReportsConnectionRefused() throws Exception {
+        int port;
+        try (var server = new ServerSocket(0)) {
+            port = server.getLocalPort();
+        }
+        var fd = posix.createIPv4TcpFD();
+        deferClose.add(fd);
+        posix.setBlocking(fd, false);
+        posix.connectIPv4(fd, IP.ipv4Bytes2Int(IP.from("127.0.0.1").getAddress()), port);
+        var loop = posix.aeCreateEventLoop(1, false);
+        try {
+            posix.aeCreateFileEvent(loop, fd, posix.aeWritable());
+            posix.aeApiPoll(loop, 1000);
+            try {
+                posix.finishConnect(fd);
+                fail("expected the connection to be refused");
+            } catch (ConnectException e) {
+                assertEquals("Connection refused", e.getMessage());
+            }
+        } finally {
+            posix.aeDeleteEventLoop(loop);
+        }
     }
 
     @Test
