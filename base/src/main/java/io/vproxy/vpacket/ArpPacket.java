@@ -88,10 +88,10 @@ public class ArpPacket extends AbstractPacket {
             .int16(2, protocolType)
             .set(4, (byte) hardwareSize).set(5, (byte) protocolSize)
             .int16(6, opcode)
-            .concat(senderMac)
-            .concat(senderIp)
-            .concat(targetMac)
-            .concat(targetIp);
+            .concat(senderMac.copy())
+            .concat(senderIp.copy())
+            .concat(targetMac.copy())
+            .concat(targetIp.copy());
     }
 
     @Override

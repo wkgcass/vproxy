@@ -64,7 +64,7 @@ public class DHCPPacket {
             .concat(ByteArray.from(yiaddr.getAddress()))
             .concat(ByteArray.from(siaddr.getAddress()))
             .concat(ByteArray.from(giaddr.getAddress()))
-            .concat(chaddr.bytes)
+            .concat(chaddr.bytes.copy())
             .concat(ByteArray.allocate(16 - chaddr.bytes.length()));
         if (sname == null) {
             ret = ret.concat(ByteArray.allocate(64));

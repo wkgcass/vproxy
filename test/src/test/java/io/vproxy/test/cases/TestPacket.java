@@ -9,6 +9,8 @@ import io.vproxy.vfd.IPv6;
 import io.vproxy.vfd.MacAddress;
 import io.vproxy.vpacket.*;
 import io.vproxy.vpacket.dhcp.DHCPOption;
+import io.vproxy.vpacket.dhcp.DHCPPacket;
+import io.vproxy.vpacket.dhcp.options.EndOption;
 import io.vproxy.vpacket.dns.DNSClass;
 import io.vproxy.vpacket.dns.DNSResource;
 import io.vproxy.vpacket.dns.DNSType;
@@ -19,6 +21,7 @@ import io.vproxy.vpacket.icmpv6.NdpOption;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Random;
@@ -883,5 +886,44 @@ public class TestPacket {
         var na3 = new NeighborAdvertisementPacket();
         assertNull(na3.from(wire));
         assertEquals(want, String.valueOf(na3.getTargetAddress()));
+    }
+
+    private void assertWritable(ByteArray raw) {
+        byte[] content = raw.toJavaArray();
+        raw.byteBufferGet(ByteBuffer.wrap(content), 0, content.length);
+        assertArrayEquals(content, raw.toJavaArray());
+    }
+
+    @Test
+    public void builtArpRawIsWritable() {
+        // genArp/genEther fill address fields with MacAddress/IP.bytes, which are unmodifiable;
+        // building the raw packet must not keep references to them
+        assertWritable(genArp().getRawPacket(0));
+        assertWritable(genEther().getRawPacket(0));
+    }
+
+    @Test
+    public void builtNdpRawIsWritable() {
+        var na = new NeighborAdvertisementPacket();
+        na.setSolicited(true);
+        na.setTargetAddress((IPv6) IP.from("fd00::99:55"));
+        MacAddress mac = new MacAddress("00:00:00:00:03:04");
+        na.getOptions().add(new NdpOption(Consts.ICMPv6_OPTION_TYPE_Target_Link_Layer_Address, mac.bytes));
+        assertWritable(na.toByteArray());
+    }
+
+    @Test
+    public void serializedDhcpIsWritable() {
+        DHCPPacket pkt = new DHCPPacket();
+        pkt.op = 1;
+        pkt.chaddr = new MacAddress("aa:bb:cc:dd:ee:ff");
+        pkt.options.add(new EndOption());
+        assertWritable(pkt.serialize());
+    }
+
+    @Test
+    public void builtIpRawIsWritable() {
+        assertWritable(genIpv4().getRawPacket(0));
+        assertWritable(genIpv6().getRawPacket(0));
     }
 }
