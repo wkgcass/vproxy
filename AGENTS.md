@@ -50,3 +50,8 @@
   例如出现 `version 'GLIBC_2.38' not found`。
 - 所有 Docker 测试容器启动时都必须带 `--privileged`，包括运行单测、CI/Suite 和 Panama 的容器，
   以覆盖 `IP_TRANSPARENT`、TAP 等需要额外权限的用例。
+
+## WSL2 DNS
+
+- 在 WSL2 中，如果 `ping github.com` 显示解析地址为 `127.*`，用 `sudo` 编辑 `/etc/resolv.conf`，将 DNS 服务器设为 `nameserver 8.8.8.8`，然后重新检查域名解析。
+- WSL1 和 Windows 本地沿用各自的 DNS 配置。
