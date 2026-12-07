@@ -431,6 +431,7 @@ public class HelpCommand {
         vrf("vrf", null, "vrf id number"),
         postscript("post-script", null, "the script to run after added"),
         mtu("mtu", null, "max transmission unit"),
+        maxmss("max-mss", null, "max tcp mss, or 0 to disable"),
         flood("flood", null, "flooding traffic"),
         csumrecalc("csum-recalc", null, "recalculate checksum of the received packet"),
         trace("trace", null, "trace packets in the switch"),
@@ -1085,6 +1086,7 @@ public class HelpCommand {
                         new ResActParamMan(ParamMan.eventloopgroup, "the event loop group used for handling packets", Application.DEFAULT_WORKER_EVENT_LOOP_GROUP_NAME),
                         new ResActParamMan(ParamMan.securitygroup, "the security group for bare vxlan packets (note: vproxy wrapped encrypted packets won't be affected)", SecurityGroup.defaultName),
                         new ResActParamMan(ParamMan.mtu, "default mtu setting for new connected ports, or -1 to ignore this config", "1500"),
+                        new ResActParamMan(ParamMan.maxmss, "default max tcp mss setting for new connected ports, or 0 to disable", "0"),
                         new ResActParamMan(ParamMan.flood, "default flood setting for new connected ports", "allow"),
                         new ResActParamMan(ParamMan.csumrecalc, "default checksum recalculation type for new connected ports", "none")
                     ),
@@ -1120,6 +1122,7 @@ public class HelpCommand {
                         new ResActParamMan(ParamMan.arptabletimeout, "timeout for arp table (ms)", "not changed"),
                         new ResActParamMan(ParamMan.securitygroup, "the security group for bare vxlan packets (note: vproxy wrapped encrypted packets won't be affected)", "not changed"),
                         new ResActParamMan(ParamMan.mtu, "default mtu setting for new connected ports, updating it will not affect the existing ones. set to -1 for ignoring this config", "not changed"),
+                        new ResActParamMan(ParamMan.maxmss, "default max tcp mss setting for new connected ports, updating it will not affect the existing ones. set to 0 to disable", "not changed"),
                         new ResActParamMan(ParamMan.flood, "default flood setting for new connected ports, updating it will not affect the existing ones", "not changed"),
                         new ResActParamMan(ParamMan.csumrecalc, "default checksum recalculation type for new connected ports, updating it will not affect the existing ones", "not changed"),
                         new ResActParamMan(ParamMan.trace, "the number of packets to trace in the switch", "not changed")
@@ -1221,6 +1224,7 @@ public class HelpCommand {
                 )),
                 new ResActMan(ActMan.update, "update interface config", Arrays.asList(
                     new ResActParamMan(ParamMan.mtu, "mtu of this interface, or -1 to ignore this config", "not changed"),
+                    new ResActParamMan(ParamMan.maxmss, "max tcp mss of this interface, or 0 to disable", "not changed"),
                     new ResActParamMan(ParamMan.flood, "whether to allow flooding traffic through this interface, allow or deny", "not changed"),
                     new ResActParamMan(ParamMan.csumrecalc, "whether to recalculate checksum for received packets of this interface", "not changed")
                 ), Arrays.asList(

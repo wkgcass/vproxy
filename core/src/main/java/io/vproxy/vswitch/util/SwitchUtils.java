@@ -74,37 +74,75 @@ public class SwitchUtils {
     }
 
     public static void checkAndUpdateMss(PacketBuffer pkb, Iface iface) {
-        if (iface.getParams().getBaseMTU() < 0) {
-            assert Logger.lowLevelDebug("iface " + iface.name() + " has mtu < 0, skip mss updating");
+        int baseMtu = iface.getParams().getBaseMTU();
+        int configuredMaxMss = iface.getParams().getMaxMss();
+        int maxMss = -1;
+        if (baseMtu >= 0) {
+            int mtuMss = baseMtu - iface.getOverhead() - 20 /* tcp common */
+                         - 20 /* possible options in normal tcp packets, and also ip headers/opts */;
+            if (mtuMss > 0) {
+                maxMss = mtuMss;
+            }
+        }
+        if (configuredMaxMss > 0) {
+            maxMss = maxMss > 0 ? Math.min(maxMss, configuredMaxMss) : configuredMaxMss;
+        }
+        if (maxMss <= 0) {
+            assert Logger.lowLevelDebug("iface " + iface.name() + " has no effective mss limit, skip mss updating");
             return;
         }
-        int maxMss = iface.getParams().getBaseMTU() - iface.getOverhead() - 20 /* tcp common */
-                     - 20 /* possible options in normal tcp packets, and also ip headers/opts */;
-        if (!(pkb.pkt.getPacket() instanceof AbstractIpPacket)) {
+        checkAndUpdateMss(pkb, maxMss);
+    }
+
+    public static void checkAndUpdateMss(PacketBuffer pkb, int maxMss) {
+        if (maxMss <= 0 || pkb == null || pkb.pkt == null) {
+            return;
+        }
+        if (!(pkb.pkt.getPacket() instanceof AbstractIpPacket ip)) {
             return; // only tcp requires modification
         }
-        if (!(((AbstractIpPacket) pkb.pkt.getPacket()).getPacket() instanceof TcpPacket)) {
+        if (!(ip.getPacket() instanceof TcpPacket tcp)) {
             return; // only tcp requires modification
         }
-        AbstractIpPacket ip = (AbstractIpPacket) pkb.pkt.getPacket();
-        TcpPacket tcp = (TcpPacket) ((AbstractIpPacket) pkb.pkt.getPacket()).getPacket();
         if ((tcp.getFlags() & Consts.TCP_FLAGS_SYN) != Consts.TCP_FLAGS_SYN) {
             return; // only handle syn and syn-ack
         }
+        int originalMss = tcp.getMssOption();
+        if (originalMss >= 0) {
+            if (originalMss > maxMss) {
+                assert Logger.lowLevelDebug("tcp mss updated from " + originalMss + " to " + maxMss);
+                tcp.setMssOption(maxMss);
+            }
+            return;
+        }
+        // Slow path: SYN/SYN-ACK without an existing MSS option needs full parsing to append one.
         if (pkb.ensurePartialPacketParsed()) return;
         var options = tcp.getOptions();
         int optionCount = 0;
+        int optionBytes = 0;
         for (TcpPacket.TcpOption opt : options) {
             if (opt.getKind() == Consts.TCP_OPTION_END) break;
             if (opt.getKind() == Consts.TCP_OPTION_MSS) {
-                int originalMss = opt.getData().uint16(0);
-                if (originalMss > maxMss) {
-                    assert Logger.lowLevelDebug("tcp mss updated from " + originalMss + " to " + maxMss);
-                    opt.setData(ByteArray.allocate(2).int16(0, maxMss));
+                if (opt.getData() != null && opt.getData().length() >= 2) {
+                    int parsedMss = opt.getData().uint16(0);
+                    if (parsedMss > maxMss) {
+                        assert Logger.lowLevelDebug("tcp mss updated from " + parsedMss + " to " + maxMss);
+                        tcp.setMssOption(maxMss);
+                    }
                 }
                 return;
             }
+            if (TcpPacket.TcpOption.CASE_1_OPTION_KINDS[opt.getKind() & 0xff]) {
+                optionBytes += 1;
+            } else {
+                int len = opt.getLength();
+                optionBytes += len > 0 ? len : (2 + (opt.getData() == null ? 0 : opt.getData().length()));
+            }
             ++optionCount;
+        }
+        if (optionBytes + 4 > 40) {
+            assert Logger.lowLevelDebug("tcp options already occupy " + optionBytes + " bytes, skip adding mss");
+            return;
         }
         // need to add mss
         assert Logger.lowLevelDebug("add tcp mss: " + maxMss);

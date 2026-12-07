@@ -566,6 +566,103 @@ public class TestSwitch {
     }
 
     @Test
+    public void ifaceMaxMssAndMtuClampBothDirections() throws Exception {
+        var net1 = sw.getNetwork(1);
+        var mac0 = new MacAddress("aa:bb:cc:dd:ee:10");
+        var mac1 = new MacAddress("aa:bb:cc:dd:ee:11");
+        net1.macTable.record(mac0, eth0);
+        net1.macTable.record(mac1, eth1);
+
+        eth0.getParams().setBaseMTU(1500);
+        eth1.getParams().setBaseMTU(1500);
+        eth0.getParams().setMaxMss(1080);
+        try {
+            assertEquals(1080, eth0.getParams().getMaxMss());
+            assertTrue(eth0.toString().contains("max-mss 1080"));
+            assertTrue(eth0.getParams().toCommand().contains("max-mss 1080"));
+
+            // Ingress on eth0: SYN MSS=1460 -> clamped to min(1460, 1080) = 1080
+            var synIn = buildTcpWithMss(mac0, "192.168.1.10", 12345, mac1, "192.168.1.11", 80, 1460);
+            eth0.injectPacket(synIn);
+            var outOnEth1 = waitForPacket(eth1).pkt;
+            assertEquals(1080, extractMss(outOnEth1));
+
+            // Ingress on eth0: smaller MSS=536 stays 536
+            var synSmall = buildTcpWithMss(mac0, "192.168.1.10", 12346, mac1, "192.168.1.11", 80, 536);
+            eth0.injectPacket(synSmall);
+            var outSmall = waitForPacket(eth1).pkt;
+            assertEquals(536, extractMss(outSmall));
+
+            // Egress on eth0: SYN-ACK MSS=1460 from eth1 -> clamped to 1080 on eth0
+            var synOut = buildTcpWithMss(mac1, "192.168.1.11", 80, mac0, "192.168.1.10", 12345, 1460);
+            eth1.injectPacket(synOut);
+            var outOnEth0 = waitForPacket(eth0).pkt;
+            assertEquals(1080, extractMss(outOnEth0));
+
+            // Egress on eth0: SYN without MSS option gets MSS=1080 inserted
+            var synNoMss = buildTcp("aa:bb:cc:dd:ee:11", "192.168.1.11", 80,
+                "aa:bb:cc:dd:ee:10", "192.168.1.10", 12347, 200);
+            eth1.injectPacket(synNoMss);
+            var outInserted = waitForPacket(eth0).pkt;
+            assertEquals(1080, extractMss(outInserted));
+
+            // Both mtu and maxMss considered: tighter mtu (1000 -> 960) beats maxMss (1080)
+            eth0.getParams().setBaseMTU(1000);
+            eth0.injectPacket(buildTcpWithMss(mac0, "192.168.1.10", 12348, mac1, "192.168.1.11", 80, 1460));
+            assertEquals(960, extractMss(waitForPacket(eth1).pkt));
+
+            // mtu = -1 (ignored), maxMss = 1080 still clamps
+            eth0.getParams().setBaseMTU(-1);
+            eth0.injectPacket(buildTcpWithMss(mac0, "192.168.1.10", 12349, mac1, "192.168.1.11", 80, 1460));
+            assertEquals(1080, extractMss(waitForPacket(eth1).pkt));
+
+            // mtu = -1 and maxMss = 0 -> no clamping on eth0 (eth1 still clamps to 1460 if higher)
+            eth0.getParams().setMaxMss(0);
+            eth1.getParams().setBaseMTU(-1);
+            eth0.injectPacket(buildTcpWithMss(mac0, "192.168.1.10", 12350, mac1, "192.168.1.11", 80, 1460));
+            assertEquals(1460, extractMss(waitForPacket(eth1).pkt));
+        } finally {
+            eth0.getParams().setBaseMTU(1500);
+            eth0.getParams().setMaxMss(0);
+            eth1.getParams().setBaseMTU(1500);
+            eth1.getParams().setMaxMss(0);
+        }
+    }
+
+    private EthernetPacket buildTcpWithMss(MacAddress srcMac, String srcIp, int srcPort,
+                                           MacAddress dstMac, String dstIp, int dstPort, int mss) {
+        var tcpPkt = new TcpPacket();
+        tcpPkt.setSrcPort(srcPort);
+        tcpPkt.setDstPort(dstPort);
+        tcpPkt.setSeqNum(100);
+        tcpPkt.setFlags(Consts.TCP_FLAGS_SYN);
+        tcpPkt.setWindow(65535);
+        var opt = new TcpPacket.TcpOption(tcpPkt);
+        opt.setKind(Consts.TCP_OPTION_MSS);
+        opt.setData(ByteArray.allocate(2).int16(0, mss));
+        tcpPkt.setOptions(java.util.List.of(opt));
+        var v4 = new Ipv4Packet();
+        v4.setSrc(IP.fromIPv4(srcIp));
+        v4.setDst(IP.fromIPv4(dstIp));
+        tcpPkt.buildIPv4TcpPacket(v4, 0);
+        var ipPkt = SwitchUtils.buildIpPacket(IP.from(srcIp), IP.from(dstIp), Consts.IP_PROTOCOL_TCP, tcpPkt);
+        return SwitchUtils.buildEtherIpPacket(dstMac, srcMac, ipPkt);
+    }
+
+    private static int extractMss(EthernetPacket pkt) {
+        var parsed = new EthernetPacket();
+        assertNull(parsed.from(new PacketDataBuffer(pkt.getRawPacket(0))));
+        var tcp = (TcpPacket) ((AbstractIpPacket) parsed.getPacket()).getPacket();
+        for (var opt : tcp.getOptions()) {
+            if (opt.getKind() == Consts.TCP_OPTION_MSS) {
+                return opt.getData().uint16(0);
+            }
+        }
+        fail("missing MSS option");
+        return -1;
+    }
+
+    @Test
     public void tcpRst() throws Exception {
         var net1 = sw.getNetwork(1);
         net1.ips.add(IP.from("192.168.1.198"), new MacAddress("00:00:00:00:00:01"), new Annotations());

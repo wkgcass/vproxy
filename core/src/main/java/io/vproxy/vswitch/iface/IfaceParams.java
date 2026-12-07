@@ -4,6 +4,7 @@ import io.vproxy.vswitch.util.CSumRecalcType;
 
 public class IfaceParams {
     private Integer baseMTU;
+    private Integer maxMss;
     private Boolean floodAllowed;
     private CSumRecalcType csumRecalc;
 
@@ -12,6 +13,7 @@ public class IfaceParams {
 
     public void set(IfaceParams params) {
         this.baseMTU = params.baseMTU;
+        this.maxMss = params.maxMss;
         this.floodAllowed = params.floodAllowed;
         this.csumRecalc = params.csumRecalc;
     }
@@ -19,6 +21,9 @@ public class IfaceParams {
     public void fillNullFields(IfaceParams params) {
         if (this.baseMTU == null) {
             this.baseMTU = params.baseMTU;
+        }
+        if (this.maxMss == null) {
+            this.maxMss = params.maxMss;
         }
         if (this.floodAllowed == null) {
             this.floodAllowed = params.floodAllowed;
@@ -38,6 +43,21 @@ public class IfaceParams {
 
     public void setBaseMTU(int baseMTU) {
         this.baseMTU = baseMTU;
+    }
+
+    public boolean isMaxMssPresent() {
+        return maxMss != null;
+    }
+
+    public int getMaxMss() {
+        return maxMss == null ? 0 : maxMss;
+    }
+
+    public void setMaxMss(int maxMss) {
+        if (maxMss < 0 || maxMss > 65535) {
+            throw new IllegalArgumentException("invalid maxMss: " + maxMss);
+        }
+        this.maxMss = maxMss;
     }
 
     public boolean isFloodAllowedPresent() {
@@ -67,12 +87,14 @@ public class IfaceParams {
     @Override
     public String toString() {
         return "mtu " + getBaseMTU()
+            + " max-mss " + getMaxMss()
             + " flood " + (isFloodAllowed() ? "allow" : "deny")
             + " csum-recalc " + getCSumRecalc();
     }
 
     public String toCommand() {
         return "mtu " + getBaseMTU()
+            + " max-mss " + getMaxMss()
             + " flood " + (isFloodAllowed() ? "allow" : "deny")
             + " csum-recalc " + getCSumRecalc().name();
     }

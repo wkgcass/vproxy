@@ -86,4 +86,32 @@ public class TestCommand {
         cmd = Command.parseStrCmd("add ck ck0 cert abc,def,\"ghi\"");
         assertEquals("abc,def,ghi", cmd.args.get(Param.cert));
     }
+
+    @Test
+    public void ifaceMaxMssCommandAndRoundTrip() throws Exception {
+        var params = new io.vproxy.vswitch.iface.IfaceParams();
+        params.setBaseMTU(1500);
+        params.setMaxMss(1080);
+        String saved = params.toCommand();
+        assertEquals("mtu 1500 max-mss 1080 flood allow csum-recalc none", saved);
+
+        var cmd = Command.parseStrCmd("update iface tap:tap0 in switch sw0 " + saved);
+        assertEquals(Action.mod, cmd.action);
+        assertEquals(ResourceType.iface, cmd.resource.type);
+        assertEquals("1500", cmd.args.get(Param.mtu));
+        assertEquals("1080", cmd.args.get(Param.maxmss));
+
+        var restored = new io.vproxy.vswitch.iface.IfaceParams();
+        io.vproxy.app.app.cmd.handle.resource.IfaceParamsHandleHelper.update(cmd, restored);
+        assertEquals(1500, restored.getBaseMTU());
+        assertEquals(1080, restored.getMaxMss());
+
+        // add switch / update switch also accept max-mss
+        cmd = Command.parseStrCmd("add switch sw0 " + saved);
+        assertEquals("1080", cmd.args.get(Param.maxmss));
+        cmd = Command.parseStrCmd("update switch sw0 max-mss 0");
+        assertEquals("0", cmd.args.get(Param.maxmss));
+        io.vproxy.app.app.cmd.handle.resource.IfaceParamsHandleHelper.update(cmd, restored);
+        assertEquals(0, restored.getMaxMss());
+    }
 }

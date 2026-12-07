@@ -563,6 +563,7 @@ class ModuleCommands private constructor() : Commands() {
           it + ResActParam(Param.elg)
           it + ResActParam(Param.secg)
           it + ResActParam(Param.mtu) { MTUHandle.check(it) }
+          it + ResActParam(Param.maxmss) { MaxMssHandle.check(it) }
           it + ResActParam(Param.flood) { FloodHandle.check(it) }
           it + ResActParam(Param.csumrecalc) { CsumRecalcHandle.check(it) }
         },
@@ -593,6 +594,7 @@ class ModuleCommands private constructor() : Commands() {
           it + ResActParam(Param.arptabletimeout) { TimeoutHandle.check(it, Param.arptabletimeout) }
           it + ResActParam(Param.secg)
           it + ResActParam(Param.mtu) { MTUHandle.check(it) }
+          it + ResActParam(Param.maxmss) { MaxMssHandle.check(it) }
           it + ResActParam(Param.flood) { FloodHandle.check(it) }
           it + ResActParam(Param.csumrecalc) { CsumRecalcHandle.check(it) }
           it + ResActParam(Param.trace) { TraceIntHandle.check(it) }
@@ -717,6 +719,7 @@ class ModuleCommands private constructor() : Commands() {
         action = ActType.update,
         params = {
           it + ResActParam(Param.mtu) { MTUHandle.check(it) }
+          it + ResActParam(Param.maxmss) { MaxMssHandle.check(it) }
           it + ResActParam(Param.flood) { FloodHandle.check(it) }
           it + ResActParam(Param.csumrecalc) { CsumRecalcHandle.check(it) }
           it + ResActParam(Param.anno) { AnnotationsHandle.check(it) }

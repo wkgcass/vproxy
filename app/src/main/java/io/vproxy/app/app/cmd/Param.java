@@ -44,6 +44,7 @@ public enum Param {
     path("path"),
 
     mtu("mtu"),
+    maxmss("max-mss"),
     flood("flood"),
     csumrecalc("csum-recalc"),
     trace("trace"),

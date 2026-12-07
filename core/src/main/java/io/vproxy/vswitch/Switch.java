@@ -952,6 +952,8 @@ public class Switch {
             assert Logger.lowLevelDebug("the filter returns pass");
         }
 
+        SwitchUtils.checkAndUpdateMss(pkb, pkb.devin);
+
         // mirror the packet
         if (Mirror.isEnabled("switch")) {
             Mirror.switchPacket(pkb.pkt);
