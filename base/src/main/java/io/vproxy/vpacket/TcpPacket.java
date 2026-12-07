@@ -24,6 +24,12 @@ public class TcpPacket extends TransportPacket {
     private List<TcpOption> options;
     private ByteArray data;
 
+    private static final int MSS_CACHE_UNSET = -2;
+    private static final int MSS_CACHE_ABSENT = -1;
+    private PacketDataBuffer mssCacheRaw;
+    private int mssCacheOffset = MSS_CACHE_UNSET;
+    private int mssCacheValue = MSS_CACHE_ABSENT;
+
     @Override
     public int getSrcPort() {
         return srcPort;
@@ -136,6 +142,152 @@ public class TcpPacket extends TransportPacket {
         this.options = options;
     }
 
+    /**
+     * Checks whether this TCP packet carries a valid 4-byte MSS option without
+     * parsing {@link #options} or invalidating the underlying raw buffer.
+     */
+    public boolean hasMssOption() {
+        if (raw != null) {
+            ensureMssCacheInRaw();
+            return mssCacheOffset >= 0;
+        }
+        return findMssOption() != null;
+    }
+
+    /**
+     * Reads the 16-bit MSS option value directly from raw bytes when available
+     * (falling back to {@link #options} when {@code raw == null}).
+     *
+     * @return MSS value in {@code 0..65535}, or {@code -1} if no valid MSS option is present
+     */
+    public int getMssOption() {
+        if (raw != null) {
+            ensureMssCacheInRaw();
+            return mssCacheValue;
+        }
+        var opt = findMssOption();
+        return opt != null ? opt.data.uint16(0) : -1;
+    }
+
+    /**
+     * Updates an existing MSS option value in place directly in the underlying
+     * raw bytes when {@code raw != null}, without calling
+     * {@link #clearRawPacket()} or allocating option metadata, and marks the
+     * TCP checksum for recalculation.
+     *
+     * @param mss new 16-bit MSS value in {@code 0..65535}
+     * @return {@code true} if an existing MSS option was updated, {@code false} if no valid MSS option exists
+     */
+    public boolean setMssOption(int mss) {
+        if (mss < 0 || mss > 0xffff) {
+            throw new IllegalArgumentException("invalid mss: " + mss);
+        }
+        if (raw != null) {
+            ensureMssCacheInRaw();
+            if (mssCacheOffset < 0) {
+                return false;
+            }
+            raw.pktBuf.int16(mssCacheOffset, mss);
+            mssCacheValue = mss;
+            checksumSkipped();
+            if (options != null) {
+                var opt = findMssOption();
+                if (opt != null) {
+                    opt.bindToParentRaw(raw, raw.pktBuf.sub(mssCacheOffset - 2, 4));
+                }
+            }
+            return true;
+        }
+        var opt = findMssOption();
+        if (opt == null) {
+            return false;
+        }
+        opt.setData(ByteArray.allocate(2).int16(0, mss));
+        return true;
+    }
+
+    private void ensureMssCacheInRaw() {
+        if (mssCacheRaw == raw && mssCacheOffset != MSS_CACHE_UNSET) {
+            return;
+        }
+        int off = findMssValueOffsetInRaw();
+        mssCacheRaw = raw;
+        if (off >= 0) {
+            mssCacheOffset = off;
+            mssCacheValue = raw.pktBuf.uint16(off);
+        } else {
+            mssCacheOffset = MSS_CACHE_ABSENT;
+            mssCacheValue = MSS_CACHE_ABSENT;
+        }
+    }
+
+    private void clearMssCache() {
+        mssCacheRaw = null;
+        mssCacheOffset = MSS_CACHE_UNSET;
+        mssCacheValue = MSS_CACHE_ABSENT;
+    }
+
+    @Override
+    protected void onClearRawPacket() {
+        clearMssCache();
+    }
+
+    private int findMssValueOffsetInRaw() {
+        if (raw == null) {
+            return -1;
+        }
+        var bytes = raw.pktBuf;
+        int len = bytes.length();
+        if (len < 24) {
+            return -1;
+        }
+        int hdrLen = ((bytes.uint16(12) >> 12) & 0xf) * 4;
+        if (hdrLen < 24 || hdrLen > len) {
+            return -1;
+        }
+        int off = 20;
+        while (off < hdrLen) {
+            int kind = bytes.get(off) & 0xff;
+            if (kind == Consts.TCP_OPTION_END) {
+                return -1;
+            }
+            if (kind == Consts.TCP_OPTION_NOP) {
+                off += 1;
+                continue;
+            }
+            if (off + 1 >= hdrLen) {
+                return -1;
+            }
+            int optLen = bytes.uint8(off + 1);
+            if (optLen < 2 || off + optLen > hdrLen) {
+                return -1;
+            }
+            if (kind == Consts.TCP_OPTION_MSS) {
+                return optLen == 4 ? off + 2 : -1;
+            }
+            off += optLen;
+        }
+        return -1;
+    }
+
+    private TcpOption findMssOption() {
+        if (options == null) {
+            return null;
+        }
+        for (var opt : options) {
+            if (opt.kind == Consts.TCP_OPTION_END) {
+                return null;
+            }
+            if (opt.kind == Consts.TCP_OPTION_MSS) {
+                if (opt.data != null && opt.data.length() >= 2) {
+                    return opt;
+                }
+                return null;
+            }
+        }
+        return null;
+    }
+
     public ByteArray getData() {
         return data;
     }
@@ -197,6 +349,7 @@ public class TcpPacket extends TransportPacket {
         flags = (dataOffsetReservedFlags & 0b0011_1111);
 
         this.raw = raw;
+        clearMssCache();
         return null;
     }
 
@@ -257,6 +410,7 @@ public class TcpPacket extends TransportPacket {
         }
 
         this.raw = raw;
+        clearMssCache();
         return ensureOptions();
     }
 
@@ -295,6 +449,7 @@ public class TcpPacket extends TransportPacket {
                     if (err != null) {
                         return err;
                     }
+                    opt.boundParentRaw = this.raw;
                     options.add(opt);
                     off += len;
                 }
@@ -463,7 +618,24 @@ public class TcpPacket extends TransportPacket {
 
         // done
         this.raw = new PacketDataBuffer(common);
+        bindOptionsToRaw(this.raw);
+        clearMssCache();
         return common;
+    }
+
+    private void bindOptionsToRaw(PacketDataBuffer targetRaw) {
+        if (options == null || options.isEmpty()) {
+            return;
+        }
+        int off = 20;
+        for (var option : options) {
+            int optLen = option.getRawPacket(0).length();
+            if (off + optLen > dataOffset) {
+                break;
+            }
+            option.bindToParentRaw(targetRaw, targetRaw.pktBuf.sub(off, optLen));
+            off += optLen;
+        }
     }
 
     protected void updateChecksumWithIPv4(Ipv4Packet ipv4) {
@@ -494,6 +666,8 @@ public class TcpPacket extends TransportPacket {
 
         // done
         this.raw = new PacketDataBuffer(common);
+        bindOptionsToRaw(this.raw);
+        clearMssCache();
         return common;
     }
 
@@ -518,11 +692,14 @@ public class TcpPacket extends TransportPacket {
             }
         }
 
+        private final TcpPacket tcpPacket;
+        private PacketDataBuffer boundParentRaw;
         private byte kind;
         private int length;
         private ByteArray data;
 
         public TcpOption(TcpPacket tcp) {
+            this.tcpPacket = tcp;
             recordParent(tcp);
         }
 
@@ -549,8 +726,38 @@ public class TcpPacket extends TransportPacket {
         }
 
         public void setData(ByteArray data) {
+            if (!CASE_1_OPTION_KINDS[kind & 0xff]
+                && raw != null
+                && tcpPacket != null
+                && tcpPacket.raw != null
+                && tcpPacket.raw == boundParentRaw
+                && data != null
+                && data.length() == raw.pktBuf.length() - 2) {
+                for (int i = 0; i < data.length(); ++i) {
+                    raw.pktBuf.set(2 + i, data.get(i));
+                }
+                this.data = raw.pktBuf.sub(2, data.length());
+                tcpPacket.checksumSkipped();
+                if (kind == Consts.TCP_OPTION_MSS) {
+                    tcpPacket.clearMssCache();
+                }
+                return;
+            }
             clearRawPacket();
             this.data = data;
+        }
+
+        private void bindToParentRaw(PacketDataBuffer parentRaw, ByteArray optBytes) {
+            this.raw = new PacketDataBuffer(optBytes);
+            this.boundParentRaw = parentRaw;
+            if (!CASE_1_OPTION_KINDS[kind & 0xff] && optBytes.length() > 2) {
+                this.data = optBytes.sub(2, optBytes.length() - 2);
+            }
+        }
+
+        @Override
+        protected void onClearRawPacket() {
+            boundParentRaw = null;
         }
 
         @Override

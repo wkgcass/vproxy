@@ -25,11 +25,15 @@ public abstract class AbstractPacket {
         clearRawPacket();
     }
 
+    protected void onClearRawPacket() {
+    }
+
     public final void clearRawPacket() {
         if (raw != null) {
             raw.clearBuffers();
         }
         raw = null;
+        onClearRawPacket();
         if (parentPacket != null) {
             parentPacket.clearRawPacket();
         }

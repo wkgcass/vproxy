@@ -24,6 +24,7 @@ import java.io.ByteArrayInputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BiFunction;
@@ -85,9 +86,11 @@ public class TestPacket {
         mss.setData(ByteArray.allocate(2).int16(0, 1460));
         tcp.getOptions().add(mss);
         int off = ip.getHeaderSize();
-        assertEquals(1460, ip.getRawPacket(0).uint16(off + 22));
+        var rawBefore = ip.getRawPacket(0);
+        assertEquals(1460, rawBefore.uint16(off + 22));
         mss.setData(ByteArray.allocate(2).int16(0, 1200));
         var bytes = ip.getRawPacket(0);
+        assertSame(rawBefore, bytes);
         var segment = bytes.sub(off, bytes.length() - off);
         assertEquals(1200, segment.uint16(22));
         assertEquals(0, Utils.calculateChecksum(
@@ -925,5 +928,184 @@ public class TestPacket {
     public void builtIpRawIsWritable() {
         assertWritable(genIpv4().getRawPacket(0));
         assertWritable(genIpv6().getRawPacket(0));
+    }
+
+    @Test
+    public void tcpMssInPlaceRawAccessAndUpdate() {
+        // Build an Ethernet -> IPv4 -> TCP SYN with [NOP, NOP, MSS=1460, SACK_PERM]
+        var tcp0 = new TcpPacket();
+        tcp0.setSrcPort(12345);
+        tcp0.setDstPort(443);
+        tcp0.setSeqNum(100);
+        tcp0.setFlags(Consts.TCP_FLAGS_SYN);
+        tcp0.setWindow(65535);
+        var nop1 = new TcpPacket.TcpOption(tcp0);
+        nop1.setKind(Consts.TCP_OPTION_NOP);
+        var nop2 = new TcpPacket.TcpOption(tcp0);
+        nop2.setKind(Consts.TCP_OPTION_NOP);
+        var mssOpt = new TcpPacket.TcpOption(tcp0);
+        mssOpt.setKind(Consts.TCP_OPTION_MSS);
+        mssOpt.setData(ByteArray.allocate(2).int16(0, 1460));
+        var sack = new TcpPacket.TcpOption(tcp0);
+        sack.setKind((byte) 4); // SACK permitted
+        sack.setData(ByteArray.allocate(0));
+        tcp0.setOptions(List.of(nop1, nop2, mssOpt, sack));
+
+        // 1. Before serialization (raw == null): operates on options list
+        assertTrue(tcp0.hasMssOption());
+        assertEquals(1460, tcp0.getMssOption());
+        assertTrue(tcp0.setMssOption(1400));
+        assertEquals(1400, tcp0.getMssOption());
+
+        var ip4 = new Ipv4Packet();
+        ip4.setVersion(4);
+        ip4.setIhl(5);
+        ip4.setTtl(64);
+        ip4.setProtocol(Consts.IP_PROTOCOL_TCP);
+        ip4.setSrc((IPv4) IP.from("10.0.0.1"));
+        ip4.setDst((IPv4) IP.from("10.0.0.2"));
+        ip4.setOptions(ByteArray.allocate(0));
+        ip4.setPacket(tcp0);
+        var ether0 = new EthernetPacket();
+        ether0.setDst(new MacAddress("02:00:00:00:00:02"));
+        ether0.setSrc(new MacAddress("02:00:00:00:00:01"));
+        ether0.setType(Consts.ETHER_TYPE_IPv4);
+        ether0.setPacket(ip4);
+        byte[] wireBytes = ether0.getRawPacket(0).toNewJavaArray();
+
+        // 2. Partial-parsed wire packet: setMss mutates raw bytes in-place without clearing raw
+        var partialEther = new EthernetPacket();
+        assertNull(partialEther.from(new PacketDataBuffer(ByteArray.from(wireBytes.clone())), true));
+        var beforeRaw = partialEther.getRawPacket(AbstractPacket.FLAG_CHECKSUM_UNNECESSARY);
+        var partialIp = (Ipv4Packet) partialEther.getPacket();
+        var partialTcp = (TcpPacket) partialIp.getPacket();
+        int origTcpCsum = beforeRaw.uint16(14 + 20 + 16);
+
+        assertTrue(partialTcp.hasMssOption());
+        assertEquals(1400, partialTcp.getMssOption());
+        assertTrue(partialTcp.setMssOption(1080));
+        assertEquals(1080, partialTcp.getMssOption());
+        assertTrue(partialTcp.isRequireUpdatingChecksum());
+        assertFalse(partialIp.isRequireUpdatingChecksum());
+
+        // Same underlying ByteArray instance (no clearRawPacket / rebuild)
+        var afterRawNoCsum = partialEther.getRawPacket(AbstractPacket.FLAG_CHECKSUM_UNNECESSARY);
+        assertSame(beforeRaw, afterRawNoCsum);
+        // MSS bytes updated directly in wireBytes at ether(14) + ip(20) + tcp(20) + 2*NOP(2) + kind/len(2)
+        assertEquals(1080, afterRawNoCsum.uint16(14 + 20 + 20 + 2 + 2));
+
+        // Calling getRawPacket(0) recalculates TCP checksum in place on the same buffer
+        var afterRawWithCsum = partialEther.getRawPacket(0);
+        assertSame(beforeRaw, afterRawWithCsum);
+        assertFalse(partialTcp.isRequireUpdatingChecksum());
+        assertNotEquals(origTcpCsum, afterRawWithCsum.uint16(14 + 20 + 16));
+
+        // Full re-parse verifies valid checksum and MSS=1080
+        var reparsed = new EthernetPacket();
+        assertNull(reparsed.from(new PacketDataBuffer(afterRawWithCsum)));
+        var reparsedIp = (Ipv4Packet) reparsed.getPacket();
+        var reparsedTcp = (TcpPacket) reparsedIp.getPacket();
+        assertEquals(1080, reparsedTcp.getMssOption());
+        var tcpSlice = afterRawWithCsum.sub(14 + 20, afterRawWithCsum.length() - 34);
+        var pseudo = Utils.buildPseudoIPv4Header(reparsedIp, Consts.IP_PROTOCOL_TCP, tcpSlice.length());
+        assertEquals(0, Utils.calculateChecksum(pseudo, tcpSlice));
+
+        // 3. Fully-parsed packet (options != null): setMssOption keeps raw AND syncs parsed TcpOption
+        var fullRawBefore = reparsed.getRawPacket(AbstractPacket.FLAG_CHECKSUM_UNNECESSARY);
+        assertTrue(reparsedTcp.setMssOption(900));
+        assertSame(fullRawBefore, reparsed.getRawPacket(AbstractPacket.FLAG_CHECKSUM_UNNECESSARY));
+        assertEquals(900, reparsedTcp.getMssOption());
+        assertEquals(900, reparsedTcp.getOptions().get(2).getData().uint16(0));
+
+        // 3b. Same-length TcpOption.setData mutates raw in place without clearing raw,
+        //     and invalidates/refreshes cached MSS value
+        reparsedTcp.getOptions().get(2).setData(ByteArray.allocate(2).int16(0, 777));
+        assertSame(fullRawBefore, reparsed.getRawPacket(AbstractPacket.FLAG_CHECKSUM_UNNECESSARY));
+        assertTrue(reparsedTcp.isRequireUpdatingChecksum());
+        assertTrue(reparsedTcp.hasMssOption());
+        assertEquals(777, reparsedTcp.getMssOption());
+        var updatedInPlace = reparsed.getRawPacket(0);
+        assertSame(fullRawBefore, updatedInPlace);
+        var tcpSlice777 = updatedInPlace.sub(14 + 20, updatedInPlace.length() - 34);
+        assertEquals(0, Utils.calculateChecksum(
+            Utils.buildPseudoIPv4Header(reparsedIp, Consts.IP_PROTOCOL_TCP, tcpSlice777.length()), tcpSlice777));
+        assertTrue(reparsedTcp.setMssOption(666));
+        assertSame(fullRawBefore, reparsed.getRawPacket(AbstractPacket.FLAG_CHECKSUM_UNNECESSARY));
+        assertEquals(666, reparsedTcp.getMssOption());
+
+        // Different-length TcpOption.setData falls back to clearRawPacket() and rebuilds
+        reparsedTcp.getOptions().get(3).setData(ByteArray.from(1, 2));
+        assertNotSame(fullRawBefore, reparsed.getRawPacket(0));
+        assertEquals(666, reparsedTcp.getMssOption());
+
+        // Removing options via setOptions clears cached MSS state
+        reparsedTcp.setOptions(Collections.emptyList());
+        assertFalse(reparsedTcp.hasMssOption());
+        assertEquals(-1, reparsedTcp.getMssOption());
+        assertFalse(reparsedTcp.setMssOption(536));
+
+        // Re-parsing a new raw buffer resets cached MSS offset/value
+        var freshRaw = ByteArray.from(wireBytes.clone());
+        assertNull(reparsedTcp.initPartial(new PacketDataBuffer(freshRaw.sub(34, freshRaw.length() - 34))));
+        assertTrue(reparsedTcp.hasMssOption());
+        assertEquals(1400, reparsedTcp.getMssOption());
+
+        // 4. IPv6 partial-parsed in-place update
+        var tcp6 = new TcpPacket();
+        tcp6.setSrcPort(23456);
+        tcp6.setDstPort(443);
+        tcp6.setSeqNum(200);
+        tcp6.setFlags(Consts.TCP_FLAGS_SYN);
+        tcp6.setWindow(65535);
+        var mss6 = new TcpPacket.TcpOption(tcp6);
+        mss6.setKind(Consts.TCP_OPTION_MSS);
+        mss6.setData(ByteArray.allocate(2).int16(0, 1440));
+        tcp6.setOptions(List.of(mss6));
+        var ip6 = new Ipv6Packet();
+        ip6.setVersion(6);
+        ip6.setNextHeader(Consts.IP_PROTOCOL_TCP);
+        ip6.setHopLimit(64);
+        ip6.setSrc((IPv6) IP.from("fd00::1"));
+        ip6.setDst((IPv6) IP.from("fd00::2"));
+        ip6.setExtHeaders(Collections.emptyList());
+        ip6.setPacket(tcp6);
+        var raw6 = ip6.getRawPacket(0).toNewJavaArray();
+        var partialIp6 = new Ipv6Packet();
+        assertNull(partialIp6.initPartial(new PacketDataBuffer(ByteArray.from(raw6))));
+        var raw6Before = partialIp6.getRawPacket(AbstractPacket.FLAG_CHECKSUM_UNNECESSARY);
+        var partialTcp6 = (TcpPacket) partialIp6.getPacket();
+        assertEquals(1440, partialTcp6.getMssOption());
+        assertTrue(partialTcp6.setMssOption(1080));
+        assertSame(raw6Before, partialIp6.getRawPacket(0));
+        var tcp6Slice = raw6Before.sub(40, raw6Before.length() - 40);
+        var pseudo6 = Utils.buildPseudoIPv6Header(partialIp6, Consts.IP_PROTOCOL_TCP, tcp6Slice.length());
+        assertEquals(0, Utils.calculateChecksum(pseudo6, tcp6Slice));
+
+        // 5. Absent MSS, malformed option length=0 (no infinite loop), and invalid MSS range
+        var noOptBytes = ByteArray.allocate(20).int16(12, (5 << 12) | Consts.TCP_FLAGS_SYN);
+        var noOptTcp = new TcpPacket();
+        assertNull(noOptTcp.initPartial(new PacketDataBuffer(noOptBytes)));
+        assertFalse(noOptTcp.hasMssOption());
+        assertEquals(-1, noOptTcp.getMssOption());
+        assertFalse(noOptTcp.setMssOption(1080));
+
+        var badOptBytes = ByteArray.allocate(24).int16(12, (6 << 12) | Consts.TCP_FLAGS_SYN)
+            .set(20, (byte) 5).set(21, (byte) 0); // invalid optLen=0
+        var badOptTcp = new TcpPacket();
+        assertNull(badOptTcp.initPartial(new PacketDataBuffer(badOptBytes)));
+        assertFalse(badOptTcp.hasMssOption());
+        assertEquals(-1, badOptTcp.getMssOption());
+        assertFalse(badOptTcp.setMssOption(1080));
+
+        try {
+            partialTcp.setMssOption(-1);
+            fail("negative mss should throw");
+        } catch (IllegalArgumentException ignore) {
+        }
+        try {
+            partialTcp.setMssOption(65536);
+            fail("mss > 65535 should throw");
+        } catch (IllegalArgumentException ignore) {
+        }
     }
 }
