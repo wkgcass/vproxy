@@ -36,14 +36,13 @@ import org.junit.*;
 
 import javax.net.ssl.*;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
-import java.net.URI;
 import java.net.UnknownHostException;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -127,25 +126,17 @@ public class TestSSL {
         int port = 443;
         BlockCallback<IP, UnknownHostException> cb = new BlockCallback<>();
         Resolver.getDefault().resolveV4(host, cb);
-        IP inet;
-        try {
-            inet = cb.block();
-        } catch (UnknownHostException e) {
-            System.out.println("we are not able to resolve the address, " +
-                               "may be network is wrong, we ignore this case");
-            throw new AssumptionViolatedException(e.getMessage());
-        }
+        IP inet = cb.block();
         var remote = new IPPort(inet, port);
         // make a socket to test whether it's accessible
-        try (var client = java.net.http.HttpClient.newHttpClient()) {
-            var req = HttpRequest.newBuilder()
-                .GET().uri(URI.create("https://" + inet.formatToIPString()))
-                .header("Host", host)
-                .build();
-            var resp = client.send(req, HttpResponse.BodyHandlers.discarding());
-            if (resp.statusCode() < 200 || resp.statusCode() >= 500) {
-                throw new Exception("failed to request " + url + ", status : " + resp.statusCode());
-            }
+        try (var socket = (SSLSocket) SSLSocketFactory.getDefault().createSocket()) {
+            socket.connect(new InetSocketAddress(inet.toInetAddress(), port), 5_000);
+            socket.setSoTimeout(5_000);
+            var params = socket.getSSLParameters();
+            params.setServerNames(List.of(new SNIHostName(host)));
+            params.setEndpointIdentificationAlgorithm("HTTPS");
+            socket.setSSLParameters(params);
+            socket.startHandshake();
         } catch (Throwable t) {
             throw new AssumptionViolatedException(t.getMessage());
         }
@@ -208,14 +199,21 @@ public class TestSSL {
 
         @Override
         public void readable(ConnectionHandlerContext ctx) {
-            var bytes = ByteArray.from(ctx.connection.getInBuffer().getBytes());
+            var in = ctx.connection.getInBuffer();
+            if (in.used() == 0) {
+                return;
+            }
+            var buf = new byte[in.used()];
+            var outChnl = ByteArrayChannel.fromEmpty(buf);
+            int n = in.writeTo(outChnl);
+            var bytes = ByteArray.from(buf).sub(0, n);
             if (readData == null) {
                 readData = bytes;
             } else {
                 readData = readData.concat(bytes);
             }
 
-            int res = parser.feed(ctx.connection.getInBuffer());
+            int res = parser.feed(ByteArrayChannel.from(buf, 0, n, 0));
             if (res != 0) {
                 String err = parser.getErrorMessage();
                 try {
@@ -238,6 +236,8 @@ public class TestSSL {
             // we actually do not need that
             // successfully parsing the status and headers means that
             // this lib is working properly
+            ctx.connection.close();
+            cb.succeeded();
         }
 
         @Override

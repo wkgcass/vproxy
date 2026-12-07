@@ -570,11 +570,10 @@ public class TestPanamaGeneralPosix {
             info = posix.createTapFD("utun12", true);
         } catch (IOException e) {
             if ("Operation not permitted".equals(e.getMessage())) {
-                if ("root".equals(System.getProperty("user.home"))) {
+                if ("root".equals(System.getProperty("user.name"))) {
                     throw e;
                 }
-                System.out.println("createTapFD test skipped");
-                return;
+                throw new AssumptionViolatedException("createTapFD requires elevated privileges", e);
             }
             throw e;
         }
