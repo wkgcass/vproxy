@@ -76,6 +76,27 @@ public abstract class AbstractWrapRingBuffer extends AbstractRingBuffer implemen
         return intermediateBuffers.size();
     }
 
+    private boolean canDrainAllIntermediateBuffers() {
+        if (intermediateBuffers.isEmpty()) {
+            return false;
+        }
+        int free = encryptedBufferForOutput.free();
+        int needed = 0;
+        for (ByteBufferRingBuffer buf : intermediateBuffers) {
+            needed += buf.used();
+            if (needed > free) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean shouldFlushEncryptedBuffer() {
+        return encryptedBufferForOutput.used() == 0
+            || encryptedBufferForOutput.free() >= encryptedBufferForOutput.capacity() / 2
+            || canDrainAllIntermediateBuffers();
+    }
+
     protected ByteBuffer getTemporaryBuffer(int cap) {
         if (temporaryBuffer != null && temporaryBuffer.capacity() >= cap) {
             temporaryBuffer.limit(temporaryBuffer.capacity()).position(0);
@@ -228,19 +249,29 @@ public abstract class AbstractWrapRingBuffer extends AbstractRingBuffer implemen
         checkException();
         // we write encrypted data to the channel
         int bytes = 0;
-        while (true) {
+        while (maxBytesToWrite > 0) {
             int wrote = encryptedBufferForOutput.writeTo(channel, maxBytesToWrite);
-            generalWrap();
             if (wrote == 0) {
-                // try to write again, maybe generaWrap produces some bytes
-                wrote = encryptedBufferForOutput.writeTo(channel, maxBytesToWrite);
-                if (wrote == 0) {
-                    // still no bytes wrote, break the loop
+                if (encryptedBufferForOutput.used() == 0) {
+                    generalWrap();
+                    // try to write again, maybe generalWrap produces some bytes
+                    wrote = encryptedBufferForOutput.writeTo(channel, maxBytesToWrite);
+                    if (wrote == 0) {
+                        // still no bytes wrote, break the loop
+                        break;
+                    }
+                } else {
+                    if (shouldFlushEncryptedBuffer()) {
+                        generalWrap();
+                    }
                     break;
                 }
             }
             bytes += wrote;
             maxBytesToWrite -= wrote;
+            if (shouldFlushEncryptedBuffer()) {
+                generalWrap();
+            }
         }
         if (bytes > 0 && used() == 0) triggerDrained();
         return bytes;

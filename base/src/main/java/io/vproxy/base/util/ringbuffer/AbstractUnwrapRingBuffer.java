@@ -24,6 +24,13 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
                 failure = e;
             }
             try {
+                if (plainBufferForApp.used() == 0 && (!intermediateBuffers.isEmpty() || canDecode())) {
+                    generalUnwrap();
+                }
+            } catch (RuntimeException | Error e) {
+                failure = recordFailure(failure, e);
+            }
+            try {
                 notifyTransportDrained();
             } catch (RuntimeException | Error e) {
                 failure = recordFailure(failure, e);
@@ -33,7 +40,11 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
 
         @Override
         public void writableET() {
-            generalUnwrap();
+            if (plainBufferForApp.used() == 0
+                || plainBufferForApp.free() >= plainBufferForApp.capacity() / 2
+                || canDrainAllIntermediateBuffers()) {
+                generalUnwrap();
+            }
         }
     }
 
@@ -52,9 +63,25 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
     private boolean decoderClosed;
     private boolean awaitingDrain;
     private IOException transportException = null;
+    private int underflowEncryptedUsed = -1;
 
     private boolean hasPendingPlaintext() {
         return plainBufferForApp.used() != 0 || !intermediateBuffers.isEmpty();
+    }
+
+    private boolean canDrainAllIntermediateBuffers() {
+        if (intermediateBuffers.isEmpty()) {
+            return false;
+        }
+        int free = plainBufferForApp.free();
+        int needed = 0;
+        for (ByteBufferRingBuffer buf : intermediateBuffers) {
+            needed += buf.used();
+            if (needed > free) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void notifyTransportDrained() {
@@ -201,7 +228,9 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
     }
 
     private boolean canDecode() {
-        return !decoderClosed && encryptedBufferForInput.used() != 0
+        int encryptedUsed = encryptedBufferForInput.used();
+        return !decoderClosed && encryptedUsed != 0
+            && encryptedUsed != underflowEncryptedUsed
             && intermediateBufferCap() <= MAX_INTERMEDIATE_BUFFER_CAPACITY;
     }
 
@@ -239,6 +268,7 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
             do {
                 try {
                     if (!canDecode()) break;
+                    underflowEncryptedUsed = -1;
                     boolean canDefragment = encryptedBufferForInput.canDefragment();
                     boolean[] underflow = {false};
                     boolean[] errored = {false};
@@ -250,6 +280,7 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
                             encryptedBufferForInput.defragment();
                         } else {
                             assert Logger.lowLevelDebug("got underflow, but the encrypted buffer cannot defragment, maybe buffer limit to small, or data not enough yet");
+                            underflowEncryptedUsed = encryptedBufferForInput.used();
                             errored[0] = true;
                         }
                     }
@@ -287,6 +318,9 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
             }
             bytes += wrote;
         }
+        if (canDrainAllIntermediateBuffers()) {
+            generalUnwrap();
+        }
         return bytes;
     }
 
@@ -313,6 +347,7 @@ public abstract class AbstractUnwrapRingBuffer extends AbstractRingBuffer {
 
     @Override
     public void clean() {
+        underflowEncryptedUsed = -1;
         plainBufferForApp.clean();
         encryptedBufferForInput.clean();
     }

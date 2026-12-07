@@ -9,6 +9,7 @@ import io.vproxy.base.util.RingBuffer;
 import io.vproxy.base.util.RingBufferETHandler;
 import io.vproxy.base.util.nio.ByteArrayChannel;
 import io.vproxy.base.util.ringbuffer.AbstractUnwrapByteBufferRingBuffer;
+import io.vproxy.base.util.ringbuffer.AbstractWrapByteBufferRingBuffer;
 import io.vproxy.base.util.ringbuffer.ByteBufferRingBuffer;
 import io.vproxy.vfd.Event;
 import io.vproxy.vfd.EventSet;
@@ -334,6 +335,151 @@ public class TestConnectionReadBackpressure {
             f.loop.onePoll();
             assertEquals("the established idle deadline is still enforced", 1, f.exceptions);
             assertTrue(f.lastException instanceof java.net.SocketTimeoutException);
+        }
+    }
+
+    @Test
+    public void underflowEncryptedBufferIsNotReDecodedOnPerBytePlaintextDrain() throws Exception {
+        int[] decodeCalls = {0};
+        var plain = RingBuffer.allocate(8);
+        var decoder = new AbstractUnwrapByteBufferRingBuffer(plain) {
+            @Override
+            protected void handleEncryptedBuffer(ByteBufferEx in, boolean[] underflow,
+                                                 boolean[] errored, IOException[] error) {
+                ++decodeCalls[0];
+                int remaining = in.limit() - in.position();
+                if (remaining < 4) {
+                    underflow[0] = true;
+                    return;
+                }
+                var out = ByteBuffer.allocate(20);
+                for (int i = 0; i < 4; ++i) {
+                    byte b = in.realBuffer().get();
+                    for (int j = 0; j < 5; ++j) {
+                        out.put(b);
+                    }
+                }
+                out.flip();
+                recordIntermediateBuffer(out);
+            }
+        };
+        try {
+            // 4 bytes produce 20 bytes plaintext (fills 8-byte plain + 12 bytes intermediate),
+            // leaving 2 trailing encrypted bytes that underflow (once before defragment, once after).
+            assertEquals(6, decoder.storeBytesFrom(ByteArrayChannel.fromFull(new byte[]{1, 2, 3, 4, 5, 6})));
+            int callsAfterUnderflow = decodeCalls[0];
+            assertEquals(3, callsAfterUnderflow);
+
+            var out = new ByteArrayOutputStream();
+            var single = new byte[1];
+            var chnl = ByteArrayChannel.fromEmpty(single);
+            for (int i = 0; i < 20; ++i) {
+                chnl.reset();
+                assertEquals(1, decoder.writeTo(chnl));
+                out.write(single[0]);
+            }
+            assertEquals(20, out.size());
+            assertEquals("must not re-invoke decoder while encrypted buffer has no new bytes", callsAfterUnderflow, decodeCalls[0]);
+
+            // Arriving 2 more encrypted bytes completes the second 4-byte frame.
+            assertEquals(2, decoder.storeBytesFrom(ByteArrayChannel.fromFull(new byte[]{7, 8})));
+            assertEquals(callsAfterUnderflow + 1, decodeCalls[0]);
+            assertEquals(8, decoder.used());
+        } finally {
+            decoder.clean();
+        }
+    }
+
+    @Test
+    public void unwrapFlushesIntermediateImmediatelyWhenItFitsPlainBufferBelowWatermark() throws Exception {
+        var plain = RingBuffer.allocate(16);
+        var decoder = new AbstractUnwrapByteBufferRingBuffer(plain) {
+            @Override
+            protected void handleEncryptedBuffer(ByteBufferEx in, boolean[] underflow,
+                                                 boolean[] errored, IOException[] error) {
+                int remaining = in.limit() - in.position();
+                var out = ByteBuffer.allocate(remaining);
+                out.put(in.realBuffer()).flip();
+                recordIntermediateBuffer(out);
+            }
+
+            int stagedCount() {
+                return intermediateBufferCount();
+            }
+        };
+        try {
+            // 16 bytes fill plainBuffer (cap=16), 2 more bytes stay in intermediateBuffers (< cap/2 = 8).
+            assertEquals(16, decoder.storeBytesFrom(ByteArrayChannel.fromFull(new byte[16])));
+            assertEquals(2, decoder.storeBytesFrom(ByteArrayChannel.fromFull(new byte[]{10, 20})));
+            assertEquals(16, decoder.used());
+            assertEquals(1, decoder.stagedCount());
+
+            // Reading 1 byte leaves free=1 < 2: intermediateBuffers does not fit yet and free < cap/2, so stay staged.
+            assertEquals(1, decoder.writeTo(ByteArrayChannel.fromEmpty(new byte[1])));
+            assertEquals(15, decoder.used());
+            assertEquals(1, decoder.stagedCount());
+
+            // Reading 1 more byte makes free=2 == staged(2) (< cap/2 = 8): must flush completely regardless of watermark.
+            assertEquals(1, decoder.writeTo(ByteArrayChannel.fromEmpty(new byte[1])));
+            assertEquals(16, decoder.used());
+            assertEquals(0, decoder.stagedCount());
+        } finally {
+            decoder.clean();
+        }
+    }
+
+    @Test
+    public void wrapAvoidsPerByteFlushAndFlushesImmediatelyWhenIntermediateFitsEncryptedBuffer() throws Exception {
+        int[] wrapCalls = {0};
+        var plain = RingBuffer.allocate(16);
+        var encoder = new AbstractWrapByteBufferRingBuffer(plain) {
+            {
+                transferring = true;
+            }
+
+            @Override
+            protected void handlePlainBuffer(ByteBufferEx in, boolean[] errored, IOException[] error) {
+                ++wrapCalls[0];
+                int remaining = in.limit() - in.position();
+                if (remaining == 0) {
+                    return;
+                }
+                var out = ByteBuffer.allocate(remaining);
+                out.put(in.realBuffer()).flip();
+                recordIntermediateBuffer(out);
+            }
+
+            int stagedCount() {
+                return intermediateBufferCount();
+            }
+        };
+        try {
+            // Fill 16-byte encrypted output buffer, then stage 3 more bytes in intermediateBuffers (< cap/2 = 8).
+            assertEquals(16, encoder.storeBytesFrom(ByteArrayChannel.fromFull(new byte[16])));
+            assertEquals(3, encoder.storeBytesFrom(ByteArrayChannel.fromFull(new byte[]{1, 2, 3})));
+            assertEquals(16, encoder.used());
+            assertEquals(1, encoder.stagedCount());
+            int callsAfterStage = wrapCalls[0];
+
+            // Writing 1 byte (free=1 < 3 and < cap/2) must NOT trigger generalWrap().
+            assertEquals(1, encoder.writeTo(ByteArrayChannel.fromEmpty(new byte[1]), 1));
+            assertEquals(15, encoder.used());
+            assertEquals(1, encoder.stagedCount());
+            assertEquals(callsAfterStage, wrapCalls[0]);
+
+            // Writing 1 more byte (free=2 < 3 and < cap/2) still must NOT trigger generalWrap().
+            assertEquals(1, encoder.writeTo(ByteArrayChannel.fromEmpty(new byte[1]), 1));
+            assertEquals(14, encoder.used());
+            assertEquals(1, encoder.stagedCount());
+            assertEquals(callsAfterStage, wrapCalls[0]);
+
+            // Writing 1 more byte (free=3 == staged(3), still < cap/2 = 8) MUST flush intermediateBuffers completely.
+            assertEquals(1, encoder.writeTo(ByteArrayChannel.fromEmpty(new byte[1]), 1));
+            assertEquals(16, encoder.used());
+            assertEquals(0, encoder.stagedCount());
+            assertEquals(callsAfterStage + 1, wrapCalls[0]);
+        } finally {
+            encoder.clean();
         }
     }
 }
