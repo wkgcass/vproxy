@@ -51,10 +51,11 @@ JNIEXPORT int JNICALL vpquiche_pni_conn_dgram_send(PNIEnv_long * env, struct qui
 JNIEXPORT int JNICALL vpquiche_pni_conn_application_proto_copy(PNIEnv_long * env, struct quiche_conn * self, void * out, int32_t off, int32_t cap);
 JNIEXPORT int JNICALL vpquiche_pni_conn_peer_cert_len(PNIEnv_long * env, struct quiche_conn * self);
 JNIEXPORT int JNICALL vpquiche_pni_conn_peer_cert_copy(PNIEnv_long * env, struct quiche_conn * self, void * out, int32_t off, int32_t cap);
+JNIEXPORT int JNICALL vpquiche_pni_conn_send_ack_eliciting(PNIEnv_long * env, struct quiche_conn * self);
 
 #ifdef __cplusplus
 }
 #endif
 #endif // _Included_io_vproxy_quiche_QuicheConn
 // metadata.generator-version: pni 22.0.0.17
-// sha256:a6d90970bbb7933b4192c4534081f3a70f83966a6cf144342800f1537c8bb48d
+// sha256:117b8c7486300372446e69e7a42222bfcd5025bb07f67df1fc32588d93e688ca

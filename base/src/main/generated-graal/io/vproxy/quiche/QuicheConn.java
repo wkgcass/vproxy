@@ -480,6 +480,22 @@ public class QuicheConn extends AbstractNativeObject implements NativeObject {
         return ENV.returnLong();
     }
 
+    private static final MethodHandle sendAckElicitingMH = PanamaUtils.lookupPNIFunction(new PNILinkOptions(), "vpquiche_pni_conn_send_ack_eliciting", MemorySegment.class /* self */);
+
+    public long sendAckEliciting(PNIEnv ENV) {
+        ENV.reset();
+        int ERR;
+        try {
+            ERR = (int) sendAckElicitingMH.invokeExact(ENV.MEMORY, MEMORY);
+        } catch (Throwable THROWABLE) {
+            throw PanamaUtils.convertInvokeExactException(THROWABLE);
+        }
+        if (ERR != 0) {
+            ENV.throwLast();
+        }
+        return ENV.returnLong();
+    }
+
     @Override
     public void toString(StringBuilder SB, int INDENT, java.util.Set<NativeObjectTuple> VISITED, boolean CORRUPTED_MEMORY) {
         if (!VISITED.add(new NativeObjectTuple(this))) {
@@ -561,4 +577,4 @@ public class QuicheConn extends AbstractNativeObject implements NativeObject {
     }
 }
 // metadata.generator-version: pni 22.0.0.20
-// sha256:b05711485ce75f9d4e56d9e5e6a7a7e3f59ed52fbc924a80898974ffa01227fa
+// sha256:3ab8443ec97b9c1a1ba45681877a68e4f4686f1549fd595cab068e01afffc7dd

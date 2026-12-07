@@ -323,6 +323,48 @@ public final class QuicH3TestSupport {
         }
     }
 
+    public static void runAdditionalSettingsAndKeepAlive(Path directory) throws Exception {
+        // SETTINGS_ENABLE_WEBTRANSPORT and SETTINGS_WEBTRANSPORT_MAX_SESSIONS
+        var options = new QuicConnection.H3ConfigOptions(true, List.of(
+            new long[]{0x2b603742L, 1},
+            new long[]{0xc671706aL, 64}
+        ));
+        try (var pair = new Pair(directory, QuicConfig.DEFAULT_TRANSPORT_LIMITS, options, options)) {
+            var request = pair.clientSession.sendRequest(List.of(
+                new Header(":method", "CONNECT"),
+                new Header(":scheme", "https"),
+                new Header(":authority", "localhost"),
+                new Header(":path", "/net"),
+                new Header(":protocol", "webtransport")), false, true);
+            assertEquals(0, request.streamId());
+            pair.drive(() -> pair.server.headers.containsKey(0L));
+            pair.serverSession.sendResponse(0, List.of(new Header(":status", "200")), false);
+            pair.serverSession.enableDatagram(0, true);
+            pair.drive(() -> pair.client.headers.containsKey(0L));
+            assertEquals("200", pair.client.headers.get(0L).stream()
+                .filter(h -> h.name().equals(":status")).findFirst().orElseThrow().value());
+
+            // WT DATAGRAM round trip over the extended CONNECT stream
+            pair.drive(() -> {
+                try {
+                    return pair.clientSession.trySendDatagram(0, ByteBuffer.wrap(bytes("wt-ping"))) ==
+                        QuicConnection.DatagramSendResult.QUEUED;
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+            pair.drive(() -> pair.client.datagrams.stream().anyMatch(e -> string(e.body()).equals("echo:wt-ping")));
+
+            // explicit keepalive pings on both directions must not break anything
+            assertTrue(pair.clientConnection.sendAckEliciting() >= 0);
+            assertTrue(pair.serverConnection.sendAckEliciting() >= 0);
+            pair.drive(() -> pair.clientEndpoint.pendingPacketCount() == 0
+                && pair.serverEndpoint.pendingPacketCount() == 0);
+            assertNull(pair.clientSession.failure());
+            assertNull(pair.serverSession.failure());
+        }
+    }
+
     public static void runNoCrossStreamHolBlocking(Path directory) throws Exception {
         var tightLimits = new QuicConfig.TransportLimits(
             30_000,
@@ -504,6 +546,12 @@ public final class QuicH3TestSupport {
         }
 
         Pair(Path directory, QuicConfig.TransportLimits limits) throws Exception {
+            this(directory, limits, null, null);
+        }
+
+        Pair(Path directory, QuicConfig.TransportLimits limits,
+             QuicConnection.H3ConfigOptions clientH3Options,
+             QuicConnection.H3ConfigOptions serverH3Options) throws Exception {
             this.limits = limits;
             loop.setBeforePoll(() -> 0);
             serverFD = new MemoryDatagramFD("127.0.0.1", 443);
@@ -523,8 +571,16 @@ public final class QuicH3TestSupport {
                 return clientConnection.isEstablished() && accepted.size() == 1;
             });
             serverConnection = accepted.get(0);
-            clientSession = clientConnection.createHttp3Session(client);
-            serverSession = serverConnection.createHttp3Session(server);
+            if (clientH3Options == null) {
+                clientSession = clientConnection.createHttp3Session(client);
+            } else {
+                clientSession = clientConnection.createHttp3Session(client, clientH3Options);
+            }
+            if (serverH3Options == null) {
+                serverSession = serverConnection.createHttp3Session(server);
+            } else {
+                serverSession = serverConnection.createHttp3Session(server, serverH3Options);
+            }
         }
 
         private QuicEndpoint endpoint(MemoryDatagramFD fd, Path directory, boolean server) throws IOException {

@@ -323,6 +323,10 @@ abstract class PNIQuicheConn {
     @Name("vpquiche_pni_conn_peer_cert_copy")
     @Impl(c = "env->return_ = vpquiche_conn_peer_cert_copy(self, out, off, cap); return 0;")
     abstract long peerCertificate(@Raw ByteBuffer out, int off, int cap);
+
+    @Name("vpquiche_pni_conn_send_ack_eliciting")
+    @Impl(c = "env->return_ = vpquiche_conn_send_ack_eliciting(self); return 0;")
+    abstract long sendAckEliciting();
 }
 
 @SuppressWarnings("unused")
@@ -338,6 +342,10 @@ abstract class PNIQuicheH3Config {
     @Name("vpquiche_pni_h3_config_enable_extended_connect")
     @Impl(c = "vpquiche_h3_config_enable_extended_connect(self, enabled); return 0;")
     abstract void enableExtendedConnect(boolean enabled);
+
+    @Name("vpquiche_pni_h3_config_set_additional_settings")
+    @Impl(c = "env->return_ = vpquiche_h3_config_set_additional_settings(self, (const uint64_t *) ids, (const uint64_t *) values, len); return 0;")
+    abstract int setAdditionalSettings(@Raw long[] ids, @Raw long[] values, int len);
 
     @Name("vpquiche_pni_h3_conn_new_with_transport")
     @NoAlloc

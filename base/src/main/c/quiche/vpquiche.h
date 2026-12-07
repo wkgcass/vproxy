@@ -128,10 +128,13 @@ VPQUICHE_EXPORT int64_t vpquiche_conn_dgram_send(quiche_conn *conn, const uint8_
 VPQUICHE_EXPORT int64_t vpquiche_conn_application_proto_copy(const quiche_conn *conn, uint8_t *out, int off, int cap);
 VPQUICHE_EXPORT int64_t vpquiche_conn_peer_cert_len(const quiche_conn *conn);
 VPQUICHE_EXPORT int64_t vpquiche_conn_peer_cert_copy(const quiche_conn *conn, uint8_t *out, int off, int cap);
+VPQUICHE_EXPORT int64_t vpquiche_conn_send_ack_eliciting(quiche_conn *conn);
 
 VPQUICHE_EXPORT quiche_h3_config *vpquiche_h3_config_new(void);
 VPQUICHE_EXPORT void vpquiche_h3_config_free(quiche_h3_config *config);
 VPQUICHE_EXPORT void vpquiche_h3_config_enable_extended_connect(quiche_h3_config *config, bool enabled);
+VPQUICHE_EXPORT int vpquiche_h3_config_set_additional_settings(quiche_h3_config *config,
+                                                               const uint64_t *ids, const uint64_t *values, int len);
 VPQUICHE_EXPORT quiche_h3_conn *vpquiche_h3_conn_new_with_transport(quiche_conn *conn, quiche_h3_config *config);
 VPQUICHE_EXPORT void vpquiche_h3_conn_free(quiche_h3_conn *conn);
 VPQUICHE_EXPORT int64_t vpquiche_h3_conn_poll(quiche_h3_conn *conn, quiche_conn *quic, quiche_h3_event **event);

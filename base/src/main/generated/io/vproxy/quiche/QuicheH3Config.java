@@ -53,6 +53,22 @@ public class QuicheH3Config extends AbstractNativeObject implements NativeObject
         }
     }
 
+    private static final MethodHandle setAdditionalSettingsMH = PanamaUtils.lookupPNIFunction(new PNILinkOptions(), "vpquiche_pni_h3_config_set_additional_settings", MemorySegment.class /* self */, MemorySegment.class /* ids */, MemorySegment.class /* values */, int.class /* len */);
+
+    public int setAdditionalSettings(PNIEnv ENV, LongArray ids, LongArray values, int len) {
+        ENV.reset();
+        int ERR;
+        try {
+            ERR = (int) setAdditionalSettingsMH.invokeExact(ENV.MEMORY, MEMORY, (MemorySegment) (ids == null ? MemorySegment.NULL : ids.MEMORY), (MemorySegment) (values == null ? MemorySegment.NULL : values.MEMORY), len);
+        } catch (Throwable THROWABLE) {
+            throw PanamaUtils.convertInvokeExactException(THROWABLE);
+        }
+        if (ERR != 0) {
+            ENV.throwLast();
+        }
+        return ENV.returnInt();
+    }
+
     private static final MethodHandle newWithTransportMH = PanamaUtils.lookupPNIFunction(new PNILinkOptions(), "vpquiche_pni_h3_conn_new_with_transport", MemorySegment.class /* self */, io.vproxy.quiche.QuicheConn.LAYOUT.getClass() /* quic */);
 
     public io.vproxy.quiche.QuicheH3Conn newWithTransport(PNIEnv ENV, io.vproxy.quiche.QuicheConn quic) {
@@ -151,4 +167,4 @@ public class QuicheH3Config extends AbstractNativeObject implements NativeObject
     }
 }
 // metadata.generator-version: pni 22.0.0.20
-// sha256:b6ee829ce6a8f53e6104fdee6c27fd62babcbddf2366b705a637f9f700e7b14f
+// sha256:5e99edd1486de3ae2d69eac9c38dcfb94f453737986166c41fbf762dbdbcd1ca

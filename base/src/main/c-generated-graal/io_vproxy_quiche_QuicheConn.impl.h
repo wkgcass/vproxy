@@ -119,8 +119,12 @@ JNIEXPORT int JNICALL vpquiche_pni_conn_peer_cert_copy(PNIEnv_long * env, struct
     env->return_ = vpquiche_conn_peer_cert_copy(self, out, off, cap); return 0;
 }
 
+JNIEXPORT int JNICALL vpquiche_pni_conn_send_ack_eliciting(PNIEnv_long * env, struct quiche_conn * self) {
+    env->return_ = vpquiche_conn_send_ack_eliciting(self); return 0;
+}
+
 #ifdef __cplusplus
 }
 #endif
 // metadata.generator-version: pni 22.0.0.17
-// sha256:e0b9e99a40b26048ef1cc00160b058834690bad1ef47b072603362f976d0d57f
+// sha256:d9ee95df710493b330e8909a6b41b7773cd621eb7639f11f47554edf0d7d7dab

@@ -177,15 +177,20 @@ public final class QuicConnection implements AutoCloseable {
     }
 
     public H3Session createHttp3Session(H3Session.Listener listener, boolean extendedConnect) throws IOException {
+        return createHttp3Session(listener, new H3ConfigOptions(extendedConnect, List.of()));
+    }
+
+    public H3Session createHttp3Session(H3Session.Listener listener, H3ConfigOptions options) throws IOException {
         handle();
         Objects.requireNonNull(listener, "listener");
+        Objects.requireNonNull(options, "options");
         if (h3Session != null) {
             throw new IllegalStateException("an HTTP/3 session is already attached");
         }
         if (!Arrays.equals(applicationProtocol(), "h3".getBytes(StandardCharsets.US_ASCII))) {
             throw new IOException("HTTP/3 requires the negotiated h3 ALPN");
         }
-        var session = new H3Session(this, new H3Support(this, extendedConnect), listener);
+        var session = new H3Session(this, new H3Support(this, options), listener);
         h3Session = session;
         try {
             session.progress();
@@ -196,6 +201,17 @@ public final class QuicConnection implements AutoCloseable {
         }
         progress();
         return session;
+    }
+
+    public record H3ConfigOptions(boolean extendedConnect, List<long[]> additionalSettings) {
+        public H3ConfigOptions {
+            additionalSettings = additionalSettings == null ? List.of() : List.copyOf(additionalSettings);
+            for (var pair : additionalSettings) {
+                if (pair == null || pair.length != 2 || pair[0] < 0 || pair[1] < 0) {
+                    throw new IllegalArgumentException("invalid additional HTTP/3 setting");
+                }
+            }
+        }
     }
 
     void progressProtocol() {
@@ -500,6 +516,16 @@ public final class QuicConnection implements AutoCloseable {
         return result;
     }
 
+    public long sendAckEliciting() {
+        handle();
+        long result = handle().sendAckEliciting(env);
+        if (result < 0) {
+            return result;
+        }
+        progress();
+        return result;
+    }
+
     public boolean isStreamReadable(long streamId) {
         checkRawAccess();
         return handle().isStreamReadable(env, streamId);
@@ -735,7 +761,7 @@ public final class QuicConnection implements AutoCloseable {
         private final QuicheH3Config config;
         private QuicheH3Conn handle;
 
-        private H3Support(QuicConnection connection, boolean extendedConnect) throws IOException {
+        private H3Support(QuicConnection connection, H3ConfigOptions options) throws IOException {
             this.connection = connection;
             config = QuicheFunc.get().h3ConfigNew();
             if (config == null) {
@@ -743,8 +769,25 @@ public final class QuicConnection implements AutoCloseable {
                 throw new IOException("quiche_h3_config_new returned null");
             }
             try {
-                if (extendedConnect) {
+                if (options.extendedConnect()) {
                     config.enableExtendedConnect(env, true);
+                }
+                var additional = options.additionalSettings();
+                if (!additional.isEmpty()) {
+                    int len = additional.size();
+                    try (var settingAllocator = Allocator.ofConfined()) {
+                        var ids = new LongArray(settingAllocator, len);
+                        var values = new LongArray(settingAllocator, len);
+                        for (int i = 0; i < len; ++i) {
+                            var pair = additional.get(i);
+                            ids.set(i, pair[0]);
+                            values.set(i, pair[1]);
+                        }
+                        int ret = config.setAdditionalSettings(env, ids, values, len);
+                        if (ret != 0) {
+                            throw new IOException("quiche_h3_config_set_additional_settings failed: " + ret);
+                        }
+                    }
                 }
                 handle = config.newWithTransport(env, connection.handle());
                 if (handle == null) {
@@ -981,6 +1024,10 @@ public final class QuicConnection implements AutoCloseable {
 
         public boolean datagramEnabledByPeer() {
             return handle().datagramEnabledByPeer(env, connection.handle());
+        }
+
+        public long datagramMaxWritableLength() {
+            return connection.datagramMaxWritableLengthInternal();
         }
 
         public long datagramFrontLength() {

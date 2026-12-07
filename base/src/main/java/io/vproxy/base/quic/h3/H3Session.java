@@ -241,6 +241,11 @@ public final class H3Session implements AutoCloseable {
         request.datagramEnabled = enabled;
     }
 
+    public boolean datagramEnabledByPeer() {
+        checkOwner();
+        return !closed && support.datagramEnabledByPeer();
+    }
+
     public QuicConnection.DatagramSendResult trySendDatagram(long streamId, ByteBuffer payload) throws IOException {
         checkOpen();
         Objects.requireNonNull(payload, "payload");
@@ -261,6 +266,33 @@ public final class H3Session implements AutoCloseable {
             payload.position(payload.limit());
         }
         return result;
+    }
+
+    /**
+     * Returns the maximum DATAGRAM payload (after the Quarter Stream ID prefix)
+     * that can currently be sent on the given stream, or -1 when DATAGRAM is not
+     * available on the underlying QUIC connection.
+     */
+    public int maxDatagramPayloadLength(long streamId) {
+        checkOwner();
+        if (closed || streamId < 0) {
+            return -1;
+        }
+        long maximum = support.datagramMaxWritableLength();
+        if (maximum <= 0) {
+            return -1;
+        }
+        long payload = maximum - varintLength(streamId / 4);
+        if (payload <= 0) {
+            return -1;
+        }
+        return payload > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) payload;
+    }
+
+    public int queuedBodyBytes(long streamId) {
+        checkOwner();
+        var request = requests.get(streamId);
+        return request == null ? 0 : request.queuedBodyBytes;
     }
 
     public void reset(long streamId, long errorCode) throws IOException {

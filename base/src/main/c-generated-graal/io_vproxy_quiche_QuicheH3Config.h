@@ -25,6 +25,7 @@ PNIBufExpand(quiche_h3_config, struct quiche_h3_config, (0 /* !!invalid!! */))
 
 JNIEXPORT void JNICALL vpquiche_h3_config_free(struct quiche_h3_config * self);
 JNIEXPORT int JNICALL vpquiche_pni_h3_config_enable_extended_connect(PNIEnv_void * env, struct quiche_h3_config * self, uint8_t enabled);
+JNIEXPORT int JNICALL vpquiche_pni_h3_config_set_additional_settings(PNIEnv_int * env, struct quiche_h3_config * self, int64_t * ids, int64_t * values, int32_t len);
 JNIEXPORT int JNICALL vpquiche_pni_h3_conn_new_with_transport(PNIEnv_quiche_h3_conn * env, struct quiche_h3_config * self, struct quiche_conn * quic);
 
 #ifdef __cplusplus
@@ -32,4 +33,4 @@ JNIEXPORT int JNICALL vpquiche_pni_h3_conn_new_with_transport(PNIEnv_quiche_h3_c
 #endif
 #endif // _Included_io_vproxy_quiche_QuicheH3Config
 // metadata.generator-version: pni 22.0.0.17
-// sha256:c1a113a7a26be6c77b866c8b06aacdcec968a5eedcbf3dfaac57f9a4c8087bf7
+// sha256:d6b38d194a11eb717c3e3c261fccc7066b5b48d92d3e3a4c98da070094858f09

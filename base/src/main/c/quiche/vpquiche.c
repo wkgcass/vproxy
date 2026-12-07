@@ -622,6 +622,13 @@ int64_t vpquiche_conn_peer_cert_copy(const quiche_conn *conn, uint8_t *out, int 
     return vpquiche_copy_borrowed(cert, len, out, off, cap);
 }
 
+int64_t vpquiche_conn_send_ack_eliciting(quiche_conn *conn) {
+    if (conn == NULL) {
+        return VPQUICHE_ERR_INVALID_ARGUMENT;
+    }
+    return quiche_conn_send_ack_eliciting(conn);
+}
+
 quiche_h3_config *vpquiche_h3_config_new(void) {
     return quiche_h3_config_new();
 }
@@ -637,6 +644,14 @@ void vpquiche_h3_config_enable_extended_connect(quiche_h3_config *config, bool e
         return;
     }
     quiche_h3_config_enable_extended_connect(config, enabled);
+}
+
+int vpquiche_h3_config_set_additional_settings(quiche_h3_config *config,
+                                               const uint64_t *ids, const uint64_t *values, int len) {
+    if (config == NULL || len < 0 || (len > 0 && (ids == NULL || values == NULL))) {
+        return VPQUICHE_ERR_INVALID_ARGUMENT;
+    }
+    return quiche_h3_config_set_additional_settings(config, ids, values, (size_t) len);
 }
 
 quiche_h3_conn *vpquiche_h3_conn_new_with_transport(quiche_conn *conn, quiche_h3_config *config) {

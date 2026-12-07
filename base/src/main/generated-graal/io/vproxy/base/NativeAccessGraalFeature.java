@@ -152,6 +152,9 @@ public class NativeAccessGraalFeature implements org.graalvm.nativeimage.hosted.
         /* vpquiche_pni_conn_peer_cert_copy */
         RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, ByteBuffer.class /* out */, int.class /* off */, int.class /* cap */));
 
+        /* vpquiche_pni_conn_send_ack_eliciting */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */));
+
         /* vpquiche_pni_connection_id_iter_next */
         RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, ByteBuffer.class /* out */, int.class /* off */, int.class /* cap */));
 
@@ -193,6 +196,9 @@ public class NativeAccessGraalFeature implements org.graalvm.nativeimage.hosted.
 
         /* vpquiche_pni_h3_config_enable_extended_connect */
         RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, boolean.class /* enabled */));
+
+        /* vpquiche_pni_h3_config_set_additional_settings */
+        RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, MemorySegment.class /* ids */, MemorySegment.class /* values */, int.class /* len */));
 
         /* vpquiche_pni_h3_conn_new_with_transport */
         RuntimeForeignAccess.registerForDowncall(PanamaUtils.buildFunctionDescriptor(MemorySegment.class /* self */, MemoryLayout.class /* io.vproxy.quiche.QuicheConn.LAYOUT.getClass() */ /* quic */));
@@ -709,4 +715,4 @@ public class NativeAccessGraalFeature implements org.graalvm.nativeimage.hosted.
     }
 }
 // metadata.generator-version: pni 22.0.0.20
-// sha256:4922afc1b3183e88afef0103150cb2dc4bcfc574b22c83e535b807ecaacc12f5
+// sha256:3eb0a7fbcb269874dc2b0e3f414de296e87197eb7d760134bf007398d51599ae

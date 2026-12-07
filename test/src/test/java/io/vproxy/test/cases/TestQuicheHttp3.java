@@ -103,6 +103,11 @@ public class TestQuicheHttp3 {
         withCertificate(QuicH3TestSupport::runNoCrossStreamHolBlocking);
     }
 
+    @Test(timeout = 30_000)
+    public void nativeAdditionalSettingsAndKeepAlive() throws Exception {
+        withCertificate(QuicH3TestSupport::runAdditionalSettingsAndKeepAlive);
+    }
+
     @Test(timeout = 60_000)
     public void nativeOfficialClient() throws Exception {
         withCertificate(QuicH3InteropTestSupport::runOfficialClient);
