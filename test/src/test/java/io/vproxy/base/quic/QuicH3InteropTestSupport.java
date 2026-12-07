@@ -4,6 +4,7 @@ import io.vproxy.base.quic.h3.H3Session;
 import io.vproxy.base.quic.h3.H3Session.H3Event;
 import io.vproxy.base.quic.h3.H3Session.Header;
 import io.vproxy.base.selector.SelectorEventLoop;
+import io.vproxy.base.util.OS;
 import io.vproxy.base.util.thread.VProxyThread;
 import io.vproxy.vfd.FDProvider;
 import io.vproxy.vfd.FDs;
@@ -27,7 +28,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 import static org.junit.Assert.*;
-import static org.junit.Assume.assumeTrue;
 
 public final class QuicH3InteropTestSupport {
     private static final int REQUEST_COUNT = 4;
@@ -207,23 +207,41 @@ public final class QuicH3InteropTestSupport {
     }
 
     private static Path app(String name) {
+        var executable = OS.isWindows() ? name + ".exe" : name;
         var property = System.getProperty("vproxy.test.quiche.apps");
-        if (property == null || property.isBlank()) {
-            if (Boolean.getBoolean("vproxy.test.quiche.required")) {
-                fail("vproxy.test.quiche.apps must point to the official quiche application binaries");
-            }
-            assumeTrue("official quiche applications are not configured", false);
-        }
-        var executable = System.getProperty("os.name").startsWith("Windows") ? name + ".exe" : name;
-        var path = Path.of(property).resolve(executable);
-        if (Boolean.getBoolean("vproxy.test.quiche.required")) {
+        if (property != null && !property.isBlank()) {
+            var path = Path.of(property).resolve(executable);
             assertTrue("official quiche application is missing or not executable: " + path,
                 Files.isRegularFile(path) && Files.isExecutable(path));
-        } else {
-            assumeTrue("official quiche application is unavailable: " + path,
-                Files.isRegularFile(path) && Files.isExecutable(path));
+            return path;
         }
-        return path;
+        var target = defaultQuicheTarget();
+        if (target != null) {
+            for (var base : List.of(Path.of("build", "quiche"), Path.of("..", "build", "quiche"))) {
+                var candidate = base.resolve(target).resolve("target").resolve(target).resolve("release").resolve(executable);
+                if (Files.isRegularFile(candidate) && Files.isExecutable(candidate)) {
+                    return candidate.toAbsolutePath().normalize();
+                }
+            }
+        }
+        fail("official quiche application " + executable
+            + " is required; build it with `bash misc/quiche/build.sh --interop`"
+            + " or pass -Dvproxy.test.quiche.apps=<dir>");
+        return null;
+    }
+
+    private static String defaultQuicheTarget() {
+        var arch = OS.arch();
+        if (OS.isWindows()) {
+            return arch + "-pc-windows-msvc";
+        }
+        if (OS.isMac()) {
+            return arch + "-apple-darwin";
+        }
+        if (OS.isLinux()) {
+            return arch + "-unknown-linux-gnu";
+        }
+        return null;
     }
 
     private static String readLog(Path log) {

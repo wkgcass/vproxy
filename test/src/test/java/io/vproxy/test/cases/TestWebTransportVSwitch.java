@@ -71,7 +71,7 @@ public class TestWebTransportVSwitch {
 
     @Before
     public void setUp() throws Exception {
-        assumeNative();
+        requireNative();
         eventLoopGroup = new EventLoopGroup("elg-wt");
         eventLoopGroup.add("el");
         sw = new Switch("sw-wt", new IPPort("255.255.255.255:65535"), eventLoopGroup,
@@ -100,8 +100,8 @@ public class TestWebTransportVSwitch {
         }
     }
 
-    private static void assumeNative() {
-        org.junit.Assume.assumeTrue(QuicConfig.isNativeSupported());
+    private static void requireNative() {
+        assertTrue("quiche native library is required", QuicConfig.isNativeSupported());
         assertEquals("0.30.1", QuicConfig.nativeVersion());
     }
 

@@ -27,7 +27,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
-import static org.junit.Assume.assumeTrue;
 
 public class TestQuicheWebSocks {
     @Test(timeout = 60_000)
@@ -424,11 +423,8 @@ public class TestQuicheWebSocks {
     }
 
     private static void requireNative() {
-        if (Boolean.getBoolean("vproxy.test.quiche.required")) {
-            assertTrue("quiche native library is required", QuicConfig.isNativeSupported());
-        } else {
-            assumeTrue(QuicConfig.isNativeSupported());
-        }
+        assertTrue("quiche native library is required", QuicConfig.isNativeSupported());
+        assertEquals("0.30.1", QuicConfig.nativeVersion());
     }
 
     private static void deleteDirectory(Path directory) throws IOException {

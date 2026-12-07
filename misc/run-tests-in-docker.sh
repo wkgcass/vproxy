@@ -23,7 +23,7 @@ docker exec "$name" /bin/bash -c 'cp -r /vproxy-2/* /vproxy/'
 docker exec "$name" make clean quiche-probe vfdposix
 docker exec "$name" /bin/bash ./misc/quiche/build.sh --interop
 target=`docker exec "$name" rustc +1.88.0 -vV | tr -d '\r' | awk '/^host:/ { print $2 }'`
-quiche_args="-Dvfd=posix -Dvproxy.test.quiche.required=true -Dvproxy.test.quiche.apps=build/quiche/$target/target/$target/release"
+quiche_args="-Dvfd=posix -Dvproxy.test.quiche.apps=build/quiche/$target/target/$target/release"
 
 for cls in $testclasses
 do

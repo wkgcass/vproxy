@@ -113,7 +113,7 @@ subprojects {
             nativeLibraryPath = project.rootProject.rootDir.getAbsolutePath() + '/base/src/main/c'
         }
         jvmArgs += '-Djava.library.path=' + nativeLibraryPath
-        for (def name : ["vfd", "vproxy.test.quiche.required", "vproxy.test.quiche.apps"]) {
+        for (def name : ["vfd", "vproxy.test.quiche.apps"]) {
             def value = System.getProperty(name)
             if (value != null) {
                 if (name == "vproxy.test.quiche.apps" && !value.isBlank()) {

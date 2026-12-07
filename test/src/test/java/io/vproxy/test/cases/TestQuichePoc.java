@@ -29,7 +29,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
-import static org.junit.Assume.assumeTrue;
 
 public class TestQuichePoc {
     @Test(timeout = 30_000)
@@ -211,10 +210,7 @@ public class TestQuichePoc {
     }
 
     private static void requireNative() {
-        if (Boolean.getBoolean("vproxy.test.quiche.required")) {
-            assertEquals("0.30.1", QuicConfig.nativeVersion());
-        } else {
-            assumeTrue(QuicConfig.isNativeSupported());
-        }
+        assertTrue("quiche native library is required", QuicConfig.isNativeSupported());
+        assertEquals("0.30.1", QuicConfig.nativeVersion());
     }
 }

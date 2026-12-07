@@ -13,15 +13,11 @@ import java.nio.file.Path;
 import java.util.Comparator;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assume.assumeTrue;
+import static org.junit.Assert.assertTrue;
 
 public class TestQuicheHttp3 {
     private void requireNative() {
-        if (Boolean.getBoolean("vproxy.test.quiche.required")) {
-            assertEquals("0.30.1", QuicConfig.nativeVersion());
-        } else {
-            assumeTrue(QuicConfig.isNativeSupported());
-        }
+        assertTrue("quiche native library is required", QuicConfig.isNativeSupported());
         assertEquals("0.30.1", QuicConfig.nativeVersion());
     }
 

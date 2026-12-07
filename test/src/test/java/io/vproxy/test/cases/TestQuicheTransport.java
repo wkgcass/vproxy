@@ -21,15 +21,10 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
-import static org.junit.Assume.assumeTrue;
 
 public class TestQuicheTransport {
     private void requireNative() {
-        if (Boolean.getBoolean("vproxy.test.quiche.required")) {
-            assertEquals("0.30.1", QuicConfig.nativeVersion());
-        } else {
-            assumeTrue(QuicConfig.isNativeSupported());
-        }
+        assertTrue("quiche native library is required", QuicConfig.isNativeSupported());
         assertEquals("0.30.1", QuicConfig.nativeVersion());
     }
 
