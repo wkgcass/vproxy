@@ -15,6 +15,7 @@ import io.vproxy.base.util.exception.*;
 import io.vproxy.base.util.objectpool.CursorList;
 import io.vproxy.base.util.thread.VProxyThread;
 import io.vproxy.component.secure.SecurityGroup;
+import io.vproxy.component.ssl.CertKey;
 import io.vproxy.fubuki.FubukiCallback;
 import io.vproxy.vfd.*;
 import io.vproxy.vmirror.Mirror;
@@ -30,6 +31,8 @@ import io.vproxy.vswitch.stack.conntrack.EnhancedUDPEntry;
 import io.vproxy.vswitch.stack.conntrack.Fastpath;
 import io.vproxy.vswitch.util.SwitchUtils;
 import io.vproxy.vswitch.util.UMemChunkByteArray;
+import io.vproxy.vswitch.webtransport.WebTransport;
+import io.vproxy.vswitch.webtransport.WebTransportOptions;
 import io.vproxy.xdp.NativeXDP;
 import io.vproxy.xdp.UMem;
 import vjson.JSON;
@@ -59,6 +62,7 @@ public class Switch {
     private final Map<Iface, IfaceTimer> ifaces = new LinkedHashMap<>();
 
     private final Map<String, UMem> umems = new HashMap<>();
+    private final Map<String, WebTransport> webTransports = new HashMap<>();
 
     private final NodeGraph nodeGraph = new NodeGraph();
     private final NodeGraphScheduler scheduler = new NodeGraphScheduler(nodeGraph) {
@@ -215,6 +219,13 @@ public class Switch {
         }
     }
 
+    private void stopWebTransports() {
+        for (var wt : List.copyOf(webTransports.values())) {
+            wt.destroy();
+        }
+        webTransports.clear();
+    }
+
     private void stopStack() {
         for (var net : networks.values()) {
             net.conntrack.destroy();
@@ -232,6 +243,7 @@ public class Switch {
         if (!started) {
             return;
         }
+        stopWebTransports();
         stopStack();
         cancelEventLoop();
         cancelAllIface();
@@ -296,6 +308,10 @@ public class Switch {
         return networks;
     }
 
+    public NetEventLoop getEventLoop() {
+        return eventLoop;
+    }
+
     public VirtualNetwork getNetwork(int vrf) throws NotFoundException {
         VirtualNetwork t = networks.get(vrf);
         if (t == null) {
@@ -322,6 +338,42 @@ public class Switch {
             throw new NotFoundException("vrf", "" + vrf);
         }
         t.clearCache();
+    }
+
+    public WebTransport addWebTransport(String alias, int vrf, IPPort bindAddress, CertKey certKey,
+                                        WebTransportOptions options) throws AlreadyExistException, XException {
+        if (webTransports.containsKey(alias)) {
+            throw new AlreadyExistException("web-transport", alias);
+        }
+        WebTransport wt;
+        try {
+            wt = new WebTransport(sw, alias, vrf, bindAddress, certKey, options);
+            wt.start();
+        } catch (IOException e) {
+            throw new XException(Utils.formatErr(e));
+        }
+        webTransports.put(alias, wt);
+        return wt;
+    }
+
+    public void delWebTransport(String alias) throws NotFoundException {
+        WebTransport wt = webTransports.remove(alias);
+        if (wt == null) {
+            throw new NotFoundException("web-transport", alias);
+        }
+        wt.destroy();
+    }
+
+    public WebTransport getWebTransport(String alias) throws NotFoundException {
+        WebTransport wt = webTransports.get(alias);
+        if (wt == null) {
+            throw new NotFoundException("web-transport", alias);
+        }
+        return wt;
+    }
+
+    public List<WebTransport> getWebTransports() {
+        return new ArrayList<>(webTransports.values());
     }
 
     public List<Iface> getIfaces() {
@@ -362,18 +414,27 @@ public class Switch {
         return new IfaceInitParams(ifaceIndexes.incrementAndGet(), this, eventLoop.getSelectorEventLoop(), sock, packetCallback);
     }
 
+    private void putPersistentIface(SelectorEventLoop loop, Iface iface) {
+        IfaceTimer timer = ifaces.get(iface);
+        if (timer != null) {
+            timer.setTimeout(-1);
+        } else {
+            timer = new IfaceTimer(loop, -1, iface);
+            timer.resetTimer();
+            ifaces.put(iface, timer);
+        }
+    }
+
     @Blocking
     private void blockAndAddPersistentIface(SelectorEventLoop loop, Iface iface) {
+        if (SelectorEventLoop.current() == loop) {
+            putPersistentIface(loop, iface);
+            ifaceAdded(iface);
+            return;
+        }
         BlockCallback<Void, RuntimeException> cb = new BlockCallback<>();
         loop.runOnLoop(() -> {
-            IfaceTimer timer = ifaces.get(iface);
-            if (timer != null) {
-                timer.setTimeout(-1);
-            } else {
-                timer = new IfaceTimer(loop, -1, iface);
-                timer.resetTimer();
-                ifaces.put(iface, timer);
-            }
+            putPersistentIface(loop, iface);
             cb.succeeded();
 
             ifaceAdded(iface);
@@ -600,10 +661,14 @@ public class Switch {
         return iface;
     }
 
-    public ProgramIface addProgramIface(String alias, int vrf) throws XException, AlreadyExistException, NotFoundException {
+    public ProgramIface addProgramIface(String alias, int vrf) throws XException, AlreadyExistException {
+        return addProgramIface(alias, vrf, ProgramIface::new);
+    }
+
+    public ProgramIface addProgramIface(String alias, int vrf, ProgramIface.Factory factory) throws XException, AlreadyExistException {
         NetEventLoop netEventLoop = eventLoop;
         if (netEventLoop == null) {
-            throw new XException("the switch " + this.alias + " is not bond to any event loop, cannot add vlan adaptor");
+            throw new XException("the switch " + this.alias + " is not bond to any event loop, cannot add program iface");
         }
 
         for (Iface i : ifaces.keySet()) {
@@ -615,12 +680,11 @@ public class Switch {
                 throw new AlreadyExistException("ProgramIface", alias);
             }
         }
-        var net = networks.get(vrf);
-        if (net == null) {
-            throw new NotFoundException("vrf", "" + vrf);
-        }
 
-        var iface = new ProgramIface(alias, net);
+        ProgramIface iface = factory.create(alias, vrf);
+        if (iface == null) {
+            throw new XException("factory returned null ProgramIface for " + alias);
+        }
         try {
             initIface(iface);
         } catch (Exception e) {
@@ -1138,6 +1202,12 @@ public class Switch {
         Logger.warn(LogType.ALERT, iface.name() + " disconnected from Switch:" + alias);
 
         iface.destroy();
+
+        for (var sub : new ArrayList<>(ifaces.keySet())) {
+            if (sub instanceof SubIface s && s.getParentIface() == iface) {
+                utilRemoveIface(sub);
+            }
+        }
 
         var watchers = this.ifaceWatchers;
         for (var watcher : watchers) {

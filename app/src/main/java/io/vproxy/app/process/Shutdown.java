@@ -34,6 +34,7 @@ import io.vproxy.vswitch.RouteTable;
 import io.vproxy.vswitch.Switch;
 import io.vproxy.vswitch.VirtualNetwork;
 import io.vproxy.vswitch.iface.*;
+import io.vproxy.vswitch.webtransport.WebTransportOptions;
 import vjson.simple.SimpleString;
 
 import java.util.*;
@@ -706,6 +707,22 @@ public class Shutdown {
                         }
                         commands.add(cmd);
                     }
+                }
+                // create web-transport
+                for (var wt : sw.getWebTransports()) {
+                    if (!certKeyNames.contains(wt.certKey.alias)) {
+                        Logger.warn(LogType.IMPROPER_USE, "the cert-key " + wt.certKey.alias + " already removed");
+                        continue;
+                    }
+                    cmd = "add web-transport " + jsonstr(wt.alias)
+                        + " to switch " + jsonstr(sw.alias)
+                        + " vrf " + wt.vrf
+                        + " bind " + wt.bindAddress.formatToIPPortString()
+                        + " cert-key " + jsonstr(wt.certKey.alias);
+                    if (wt.options.idleTimeoutMs != WebTransportOptions.DEFAULT_IDLE_TIMEOUT_MS) {
+                        cmd += " timeout " + wt.options.idleTimeoutMs;
+                    }
+                    commands.add(cmd);
                 }
                 // create remote sw
                 for (var iface : sw.getIfaces()) {

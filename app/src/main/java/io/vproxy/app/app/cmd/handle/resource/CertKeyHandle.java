@@ -8,6 +8,7 @@ import io.vproxy.base.util.Utils;
 import io.vproxy.base.util.exception.XException;
 import io.vproxy.component.app.TcpLB;
 import io.vproxy.component.ssl.CertKey;
+import io.vproxy.vswitch.Switch;
 
 import java.util.ArrayList;
 import java.util.Base64;
@@ -47,6 +48,16 @@ public class CertKeyHandle {
                     if (ck.alias.equals(toRemove)) {
                         throw new XException(ResourceType.ck.fullname + " " + toRemove + " is used by " + ResourceType.tl.fullname + " " + tcpLB.alias);
                     }
+                }
+            }
+        }
+        for (String swName : Application.get().switchHolder.names()) {
+            Switch sw = Application.get().switchHolder.get(swName);
+            for (var wt : sw.getWebTransports()) {
+                if (wt.certKey.alias.equals(toRemove)) {
+                    throw new XException(ResourceType.ck.fullname + " " + toRemove + " is used by "
+                        + ResourceType.wt.fullname + " " + wt.alias
+                        + " in " + ResourceType.sw.fullname + " " + sw.alias);
                 }
             }
         }

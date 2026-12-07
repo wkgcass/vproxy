@@ -49,6 +49,8 @@ import org.junit.runners.Suite;
     TestUtilities.class,
     TestByteArrayBuilder.class,
     TestSwitch.class,
+    TestWebTransportUnit.class,
+    TestWebTransportVSwitch.class,
     TestXdpPacketCopy.class,
     TestGatewayReadiness.class,
     TestFlowParser.class,

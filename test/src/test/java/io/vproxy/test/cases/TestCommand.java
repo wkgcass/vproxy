@@ -7,6 +7,8 @@ import io.vproxy.app.app.cmd.ResourceType;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.fail;
 
 public class TestCommand {
     @Test
@@ -85,6 +87,69 @@ public class TestCommand {
 
         cmd = Command.parseStrCmd("add ck ck0 cert abc,def,\"ghi\"");
         assertEquals("abc,def,ghi", cmd.args.get(Param.cert));
+    }
+
+    @Test
+    public void webTransportCommands() throws Exception {
+        var cmd = Command.parseStrCmd(
+            "add web-transport wt0 to switch sw0 vrf 1 bind 0.0.0.0:4433 cert-key ck0 timeout 30000");
+        assertEquals(Action.add, cmd.action);
+        assertEquals(ResourceType.wt, cmd.resource.type);
+        assertEquals("wt0", cmd.resource.alias);
+        assertEquals(ResourceType.sw, cmd.prepositionResource.type);
+        assertEquals("sw0", cmd.prepositionResource.alias);
+        assertNull(cmd.prepositionResource.parentResource);
+        assertEquals("1", cmd.args.get(Param.vrf));
+        assertEquals("0.0.0.0:4433", cmd.args.get(Param.bind));
+        assertEquals("ck0", cmd.args.get(Param.ck));
+        assertEquals("30000", cmd.args.get(Param.timeout));
+
+        // short forms
+        cmd = Command.parseStrCmd("add wt wt0 to sw sw0 vrf 1 bind [::]:4433 ck ck0");
+        assertEquals(Action.add, cmd.action);
+        assertEquals(ResourceType.wt, cmd.resource.type);
+        assertEquals("1", cmd.args.get(Param.vrf));
+        assertEquals("[::]:4433", cmd.args.get(Param.bind));
+
+        cmd = Command.parseStrCmd("list web-transport in switch sw0");
+        assertEquals(Action.ls, cmd.action);
+        assertEquals(ResourceType.wt, cmd.resource.type);
+        assertEquals(ResourceType.sw, cmd.resource.parentResource.type);
+
+        cmd = Command.parseStrCmd("list-detail web-transport in switch sw0");
+        assertEquals(Action.ll, cmd.action);
+        assertEquals(ResourceType.wt, cmd.resource.type);
+        assertEquals(ResourceType.sw, cmd.resource.parentResource.type);
+
+        cmd = Command.parseStrCmd("remove web-transport wt0 from switch sw0");
+        assertEquals(Action.rm, cmd.action);
+        assertEquals(ResourceType.wt, cmd.resource.type);
+        assertEquals("wt0", cmd.resource.alias);
+        assertEquals(ResourceType.sw, cmd.prepositionResource.type);
+
+        // vrf parameter is required on switch-level web-transport
+        try {
+            var missingVrf = Command.parseStrCmd("add wt wt0 to sw sw0 bind 0.0.0.0:4433 ck ck0");
+            io.vproxy.app.app.cmd.ModuleCommands.Companion.getInstance().execute(missingVrf);
+            fail("missing vrf parameter should be rejected for web-transport");
+        } catch (io.vproxy.base.util.exception.XException e) {
+            assertEquals("missing parameter vrf", e.getMessage());
+        }
+
+        // old resource name 'unkernel' is no longer recognized
+        try {
+            Command.parseStrCmd("add unkernel uk0 to vrf 1 in switch sw0 bind 0.0.0.0:4433 ck ck0");
+            fail("unkernel resource type should no longer exist");
+        } catch (Exception ignore) {
+        }
+
+        // old vrf-child hierarchy is rejected by ModuleCommands
+        try {
+            var badParent = Command.parseStrCmd("add wt wt0 to vrf 1 in switch sw0 bind 0.0.0.0:4433 ck ck0");
+            io.vproxy.app.app.cmd.ModuleCommands.Companion.getInstance().execute(badParent);
+            fail("vrf-child hierarchy should be rejected for web-transport");
+        } catch (io.vproxy.base.util.exception.XException ignore) {
+        }
     }
 
     @Test

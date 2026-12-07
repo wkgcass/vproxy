@@ -398,6 +398,7 @@ public class HelpCommand {
         acceptorelg("acceptor-elg", "aelg", "acceptor event loop group"),
         eventloopgroup("event-loop-group", "elg", "event loop group"),
         address("address", "addr", "l4 address, ip:port"),
+        bind("bind", null, "l4 bind address, ip:port (unix domain socket not supported)"),
         via("via", null, "the gateway ip for routing"),
         upstream("upstream", "ups", "upstream"),
         inbuffersize("in-buffer-size", null, "in buffer size"),
@@ -1409,6 +1410,38 @@ public class HelpCommand {
                     ),
                     new Tuple<>(
                         "add vlan 102@tap:tap1 to switch sw0 vrf 202",
+                        "\"OK\""
+                    )
+                ))
+            )),
+        wt("web-transport", "wt", "http/3 webtransport l2 endpoint attached to a switch: bridges each webtransport session into the specified vrf as a 1:1 program iface",
+            Arrays.asList(
+                new ResActMan(ActMan.addto, "add a web-transport endpoint to a switch", Arrays.asList(
+                    new ResActParamMan(ParamMan.vrf, "vrf which the session program ifaces are assigned to"),
+                    new ResActParamMan(ParamMan.bind, "the udp ip:port for http/3 webtransport"),
+                    new ResActParamMan(ParamMan.certkey, "the certificate used by the http/3 server"),
+                    new ResActParamMan(ParamMan.timeout, "quic idle timeout in milliseconds", "60000")
+                ), Collections.singletonList(
+                    new Tuple<>(
+                        "add web-transport wt0 to switch sw0 vrf 1 bind 0.0.0.0:4433 cert-key ck0",
+                        "\"OK\""
+                    )
+                )),
+                new ResActMan(ActMan.list, "show web-transport names in a switch", Collections.emptyList(), Collections.singletonList(
+                    new Tuple<>(
+                        "list web-transport in switch sw0",
+                        "1) \"wt0\""
+                    )
+                )),
+                new ResActMan(ActMan.listdetail, "show detailed info about web-transports in a switch", Collections.emptyList(), Collections.singletonList(
+                    new Tuple<>(
+                        "list-detail web-transport in switch sw0",
+                        "1) \"wt0 -> vrf 1 bind 0.0.0.0:4433 cert-key ck0 wt-path /net timeout 60000 sessions 2\""
+                    )
+                )),
+                new ResActMan(ActMan.removefrom, "remove a web-transport endpoint from a switch, all webtransport sessions and their program ifaces will be closed", Collections.emptyList(), Collections.singletonList(
+                    new Tuple<>(
+                        "remove web-transport wt0 from switch sw0",
                         "\"OK\""
                     )
                 ))

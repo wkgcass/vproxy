@@ -7,17 +7,30 @@ import io.vproxy.base.util.coll.RingQueue;
 import io.vproxy.vfd.FDProvider;
 import io.vproxy.vpacket.EthernetPacket;
 import io.vproxy.vswitch.PacketBuffer;
-import io.vproxy.vswitch.VirtualNetwork;
 
 public class ProgramIface extends Iface {
-    public final String alias;
-    private final VirtualNetwork network;
-    private final RingQueue<ReceivedPacket> receivedPackets = new RingQueue<>();
-    private SelectorEventLoop loop;
+    @FunctionalInterface
+    public interface Factory {
+        ProgramIface create(String alias, int vrf);
+    }
 
-    public ProgramIface(String alias, VirtualNetwork network) {
+    public final String alias;
+    public final int vrf;
+    private final RingQueue<ReceivedPacket> receivedPackets;
+    protected SelectorEventLoop loop;
+
+    public ProgramIface(String alias, int vrf) {
+        this(alias, vrf, true);
+    }
+
+    /**
+     * Constructor allowing subclasses that override {@link #sendPacket(PacketBuffer)}
+     * to skip allocating {@link #receivedPackets}.
+     */
+    protected ProgramIface(String alias, int vrf, boolean initReceiveQueue) {
         this.alias = alias;
-        this.network = network;
+        this.vrf = vrf;
+        this.receivedPackets = initReceiveQueue ? new RingQueue<>() : null;
     }
 
     @Override
@@ -37,6 +50,9 @@ public class ProgramIface extends Iface {
     }
 
     public ReceivedPacket poll() {
+        if (receivedPackets == null) {
+            throw new UnsupportedOperationException("poll() is not supported by " + getClass().getSimpleName());
+        }
         var cb = new BlockCallback<ReceivedPacket, RuntimeException>();
         loop.runOnLoop(() -> {
             var rp = receivedPackets.poll();
@@ -46,7 +62,7 @@ public class ProgramIface extends Iface {
     }
 
     public void injectPacket(EthernetPacket pkt) {
-        var pkb = PacketBuffer.fromPacket(network, pkt);
+        var pkb = PacketBuffer.fromPacket(vrf, pkt);
         pkb.devin = this;
         loop.runOnLoop(() -> {
             received(pkb);
@@ -56,13 +72,16 @@ public class ProgramIface extends Iface {
 
     @Override
     public void sendPacket(PacketBuffer pkb) {
+        if (receivedPackets == null) {
+            throw new UnsupportedOperationException("sendPacket() must be overridden by " + getClass().getSimpleName());
+        }
         Logger.alert("ProgramIface " + name() + " sendPacket: " + pkb);
         receivedPackets.add(new ReceivedPacket(FDProvider.get().currentTimeMillis(), pkb.pkt));
     }
 
     @Override
     public int getLocalSideVrf(int hint) {
-        return network.vrf;
+        return vrf;
     }
 
     @Override

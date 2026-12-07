@@ -22,5 +22,6 @@ module io.vproxy.core {
     exports io.vproxy.vswitch.plugin;
     exports io.vproxy.vswitch.stack.conntrack;
     exports io.vproxy.vswitch.stack.fd;
+    exports io.vproxy.vswitch.webtransport;
     exports io.vproxy.vswitch.util;
 }

@@ -808,6 +808,43 @@ class ModuleCommands private constructor() : Commands() {
         }
       )
     }
+    it + Res(ResourceType.wt) {
+      it + ResAct(
+        relation = ResourceType.wt,
+        action = ActType.addto,
+        targetRelation = ResRelation(ResourceType.sw),
+        params = {
+          it + ResActParam(Param.vrf, required) { VrfParamHandle.check(it) }
+          it + ResActParam(Param.bind, required) { WebTransportHandle.checkBind(it.args[Param.bind]!!) }
+          it + ResActParam(Param.ck, required)
+          it + ResActParam(Param.timeout) { WebTransportHandle.checkTimeout(it.args[Param.timeout]!!) }
+        },
+        exec = execUpdate { WebTransportHandle.add(it) }
+      )
+      it + ResAct(
+        relation = ResRelation(ResourceType.wt, ResRelation(ResourceType.sw)),
+        action = ActType.list,
+        exec = {
+          val names = WebTransportHandle.names(it.resource.parentResource)
+          CmdResult(names, names, utilJoinList(names))
+        }
+      )
+      it + ResAct(
+        relation = ResRelation(ResourceType.wt, ResRelation(ResourceType.sw)),
+        action = ActType.listdetail,
+        exec = {
+          val ls = WebTransportHandle.list(it.resource.parentResource)
+          val strLs = ls.stream().map { it.toString() }.collect(Collectors.toList())
+          CmdResult(ls, strLs, utilJoinList(strLs))
+        }
+      )
+      it + ResAct(
+        relation = ResourceType.wt,
+        action = ActType.removefrom,
+        targetRelation = ResRelation(ResourceType.sw),
+        exec = execUpdate { WebTransportHandle.remove(it) }
+      )
+    }
     it + Res(ResourceType.conntrack) {
       it + ResAct(
         relation = ResRelation(

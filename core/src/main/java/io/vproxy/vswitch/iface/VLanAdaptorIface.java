@@ -27,7 +27,9 @@ public class VLanAdaptorIface extends Iface implements SubIface {
         }
         super.destroy();
         parentIface.removeVLanAdaptor(this);
-        callback.alertDeviceDown(this);
+        if (callback != null) {
+            callback.alertDeviceDown(this);
+        }
     }
 
     @Override

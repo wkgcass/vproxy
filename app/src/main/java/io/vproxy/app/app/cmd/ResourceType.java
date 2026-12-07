@@ -36,6 +36,7 @@ public enum ResourceType {
     fubuki("fubuki"),
     fubukietherip("fubuki-etherip"),
     vlan("vlan-adaptor"),
+    wt("web-transport"),
 
     umem("umem"),
     xdp("xdp"),

@@ -45,8 +45,12 @@ public class PacketBuffer extends PacketDataBuffer implements WithUserData {
         return new PacketBuffer(pkt);
     }
 
+    public static PacketBuffer fromPacket(int vrf, EthernetPacket pkt) {
+        return new PacketBuffer(vrf, null, pkt);
+    }
+
     public static PacketBuffer fromPacket(VirtualNetwork network, EthernetPacket pkt) {
-        return new PacketBuffer(network, pkt);
+        return new PacketBuffer(network.vrf, network, pkt);
     }
 
     public static PacketBuffer fromPacket(VirtualNetwork network, AbstractIpPacket pkt) {
@@ -135,11 +139,11 @@ public class PacketBuffer extends PacketDataBuffer implements WithUserData {
         initPackets(true, false, false);
     }
 
-    // fromPacket(VirtualNetwork, EthernetPacket)
-    private PacketBuffer(VirtualNetwork network, EthernetPacket pkt) {
+    // fromPacket(int, VirtualNetwork, EthernetPacket)
+    private PacketBuffer(int vrf, VirtualNetwork network, EthernetPacket pkt) {
         super(null);
         this.devin = null;
-        this.vrf = network.vrf;
+        this.vrf = vrf;
         this.network = network;
         this.flags = 0;
         this.pkt = pkt;
@@ -433,7 +437,7 @@ public class PacketBuffer extends PacketDataBuffer implements WithUserData {
     public PacketBuffer copy() {
         PacketBuffer pkb;
         if (pkt != null) {
-            pkb = new PacketBuffer(network, pkt.copy());
+            pkb = new PacketBuffer(vrf, network, pkt.copy());
         } else if (ipPkt != null) {
             pkb = new PacketBuffer(network, ipPkt.copy());
         } else {

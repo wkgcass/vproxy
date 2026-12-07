@@ -21,6 +21,7 @@ public enum Param {
     v4net("v4network"),
     v6net("v6network"),
     protocol("protocol"),
+    bind("bind"),
     portrange("port-range"),
     tl("tcp-lb"),
     sg("server-group"),
