@@ -15,6 +15,7 @@ import io.vproxy.base.dns.DNSClient;
 import io.vproxy.base.dns.Resolver;
 import io.vproxy.base.util.LogType;
 import io.vproxy.base.util.Logger;
+import io.vproxy.base.util.OS;
 import io.vproxy.base.util.Utils;
 import io.vproxy.base.util.Version;
 import io.vproxy.base.util.anno.Blocking;
@@ -46,7 +47,7 @@ public class Shutdown {
 
     private static boolean initiated = false;
     private static int sigIntTimes = 0;
-    public static int sigIntBeforeTerminate = 3;
+    public static int sigIntBeforeTerminate = OS.isWindows() ? 1 : 3;
     private static volatile boolean signalToShutTriggered = false;
 
     public static void initSignal() {

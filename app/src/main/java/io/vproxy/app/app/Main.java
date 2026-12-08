@@ -37,6 +37,7 @@ public class Main {
         "\n\t\tnoStdIOController                            StdIOController will not start" +
         "\n\t\t                                             if the flag is set" +
         "\n\t\tsigIntDirectlyShutdown                       Directly shutdown when got sig int" +
+        "\n\t\t                                             (enabled by default on Windows)" +
         "\n" +
         "\n\t\tpidFile                                      Set the pid file path" +
         "\n" +
