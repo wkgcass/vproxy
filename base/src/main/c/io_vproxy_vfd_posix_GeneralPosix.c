@@ -360,30 +360,36 @@ void j2cSockAddrIPv4(v_sockaddr_in* name, int32_t addrHostOrder, uint16_t port) 
     name->sin_addr.s_addr = v_htonl(addrHostOrder);
 }
 
+static int getSocketType(int fd, int* sockType) {
+    v_socklen_t optLen = sizeof(*sockType);
+    return getsockopt(fd, V_SOL_SOCKET, SO_TYPE, (char*)sockType, &optLen);
+}
+
 JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_bindIPv4
   (PNIEnv_void* env, int32_t fd, int32_t addrHostOrder, int32_t port) {
     v_sockaddr_in name;
     j2cSockAddrIPv4(&name, addrHostOrder, port);
-    int reuseaddr = 1;
-    int res = v_setsockopt(fd, V_SOL_SOCKET, V_SO_REUSEADDR, (void*)&reuseaddr, sizeof(int));
+    int sockType = 0;
+    int res = getSocketType(fd, &sockType);
     if (res < 0) {
         return throwIOExceptionBasedOnErrno(env);
+    }
+    if (sockType == V_SOCK_STREAM) {
+        int reuseaddr = 1;
+        res = v_setsockopt(fd, V_SOL_SOCKET, V_SO_REUSEADDR, (void*)&reuseaddr, sizeof(int));
+        if (res < 0) {
+            return throwIOExceptionBasedOnErrno(env);
+        }
     }
     res = v_bind(fd, (v_sockaddr*) &name, sizeof(v_sockaddr_in));
     if (res < 0) {
         return throwIOExceptionBasedOnErrno(env);
     }
-    res = v_listen(fd, LISTEN_BACKLOG);
-    if (res < 0) {
-#ifdef _WIN32
-        if (WSAGetLastError() != WSAEOPNOTSUPP) { // maybe the fd is udp socket
+    if (sockType == V_SOCK_STREAM) {
+        res = v_listen(fd, LISTEN_BACKLOG);
+        if (res < 0) {
             return throwIOExceptionBasedOnErrno(env);
         }
-#else
-        if (errno != EOPNOTSUPP) { // maybe the fd is udp socket
-            return throwIOExceptionBasedOnErrno(env);
-        }
-#endif
     }
     return 0;
 }
@@ -410,26 +416,27 @@ JNIEXPORT int JNICALL Java_io_vproxy_vfd_posix_PosixNative_bindIPv6
     if (res < 0) {
         return throwIOExceptionBasedOnErrno(env);
     }
-    int reuseaddr = 1;
-    res = v_setsockopt(fd, V_SOL_SOCKET, V_SO_REUSEADDR, (void*)&reuseaddr, sizeof(int));
+    int sockType = 0;
+    res = getSocketType(fd, &sockType);
     if (res < 0) {
         return throwIOExceptionBasedOnErrno(env);
+    }
+    if (sockType == V_SOCK_STREAM) {
+        int reuseaddr = 1;
+        res = v_setsockopt(fd, V_SOL_SOCKET, V_SO_REUSEADDR, (void*)&reuseaddr, sizeof(int));
+        if (res < 0) {
+            return throwIOExceptionBasedOnErrno(env);
+        }
     }
     res = v_bind(fd, (v_sockaddr*) &name, sizeof(v_sockaddr_in6));
     if (res < 0) {
         return throwIOExceptionBasedOnErrno(env);
     }
-    res = v_listen(fd, LISTEN_BACKLOG);
-    if (res < 0) {
-#ifdef _WIN32
-        if (WSAGetLastError() != WSAEOPNOTSUPP) { // maybe the fd is udp socket
+    if (sockType == V_SOCK_STREAM) {
+        res = v_listen(fd, LISTEN_BACKLOG);
+        if (res < 0) {
             return throwIOExceptionBasedOnErrno(env);
         }
-#else
-        if (errno != EOPNOTSUPP) { // maybe the fd is udp socket
-            return throwIOExceptionBasedOnErrno(env);
-        }
-#endif
     }
     return 0;
 }
