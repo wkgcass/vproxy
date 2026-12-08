@@ -6,7 +6,9 @@
 #include <io.h>
 
 #include <fcntl.h>
+#ifndef _MSC_VER
 #include <unistd.h>
+#endif
 
 // for tap device
 // copied from openvpn windows tap adapter driver

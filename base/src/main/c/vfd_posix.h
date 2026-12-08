@@ -82,13 +82,14 @@
 
 
 
-    #include <unistd.h>
     #ifdef _WIN32
+        #include <io.h>
         #define v_close      _close
         #define v_read       _read
         #define v_write      _write
         #define v_pipe       _pipe
     #else
+        #include <unistd.h>
         #define v_close       close
         #define v_read        read
         #define v_write       write
@@ -110,9 +111,28 @@
 
 
 
-    #include <sys/time.h>
-        #define v_gettimeofday gettimeofday
-    typedef struct timeval v_timeval;
+    #ifdef _MSC_VER
+        typedef struct timeval v_timeval;
+        static inline int v_gettimeofday(v_timeval* tv, void* tz) {
+            (void)tz;
+            if (tv == NULL) {
+                return -1;
+            }
+            FILETIME ft;
+            GetSystemTimeAsFileTime(&ft);
+            uint64_t ticks = (((uint64_t)ft.dwHighDateTime) << 32) | (uint64_t)ft.dwLowDateTime;
+            // Convert from 100-ns intervals since 1601-01-01 to microseconds since 1970-01-01
+            const uint64_t epochDiff = 116444736000000000ULL;
+            uint64_t us = (ticks >= epochDiff) ? ((ticks - epochDiff) / 10ULL) : 0ULL;
+            tv->tv_sec = (long)(us / 1000000ULL);
+            tv->tv_usec = (long)(us % 1000000ULL);
+            return 0;
+        }
+    #else
+        #include <sys/time.h>
+            #define v_gettimeofday gettimeofday
+        typedef struct timeval v_timeval;
+    #endif
 
 
 
@@ -158,7 +178,11 @@
 
 
 
-    #include <strings.h>
+    #ifdef _MSC_VER
+        #include <string.h>
+    #else
+        #include <strings.h>
+    #endif
     #include <stdio.h>
     #include <stdlib.h>
     #define v_memset memset
@@ -182,7 +206,9 @@
     #endif
 
     // pthread
-    #include <pthread.h>
+    #ifndef _WIN32
+        #include <pthread.h>
+    #endif
 
     // util functions
     static inline int v_str_starts_with(const char* str, const char* prefix) {

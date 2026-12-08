@@ -51,9 +51,16 @@ Java运行时可以从[这里](https://adoptium.net/releases.html?variant=openjd
 
 <details><summary>打包前置需求</summary>
 
-运行如下命令初始化submodules以及运行一些其他的初始化工作：  
+运行如下命令初始化submodules以及运行一些其他的初始化工作：
+
+Linux / macOS：
 ```shell
 make init
+```
+
+Windows（PowerShell，使用 MSVC 构建原生库并自动搜索可用 Visual Studio）：
+```powershell
+.\make.ps1 init
 ```
 
 </details>
@@ -62,9 +69,16 @@ make init
 
 <br>
 
-```
+Linux / macOS：
+```shell
 ./gradlew clean shadowjar
 java -jar build/libs/vproxy.jar -Deploy=HelloWorld
+```
+
+Windows（PowerShell）：
+```powershell
+.\gradlew.bat clean shadowjar
+java -jar build\libs\vproxy.jar -Deploy=HelloWorld
 ```
 
 </details>
@@ -73,9 +87,16 @@ java -jar build/libs/vproxy.jar -Deploy=HelloWorld
 
 <br>
 
-```
+Linux / macOS：
+```shell
 make jlink
 ./build/image/bin/vproxy -Deploy=HelloWorld
+```
+
+Windows（PowerShell）：
+```powershell
+.\make.ps1 jlink
+.\build\image\bin\vproxy.bat -Deploy=HelloWorld
 ```
 
 </details>
@@ -95,9 +116,16 @@ docker run -it --rm vproxyio/vproxy -Deploy=HelloWorld
 
 <br>
 
-```
+Linux / macOS：
+```shell
 make image
 ./vproxy -Deploy=HelloWorld
+```
+
+Windows（PowerShell）：
+```powershell
+.\make.ps1 image
+.\vproxy.exe -Deploy=HelloWorld
 ```
 
 </details>
@@ -108,21 +136,48 @@ make image
 
 仅支持macos(bsd)/linux。
 
-```
+```shell
 make vfdposix
 java -Dvfd=posix -Djava.library.path=./base/src/main/c -jar build/libs/vproxy.jar -Deploy=HelloWorld
 ```
 
 此外，Windows有一个特别版本用于支持Tap设备：`-Dvfd=windows`，但是普通fd和事件循环依旧是jdk selector channel.
 
-```
-make vfdwindows
-java -Dvfd=windows -Djava.library.path=./base/src/main/c -jar build/libs/vproxy.jar -Deploy=HelloWorld
+Windows（PowerShell，需要安装带 C++ 生成工具的 Visual Studio）：
+```powershell
+.\make.ps1 vfdwindows
+java -Dvfd=windows -Djava.library.path=.\base\src\main\c -jar build\libs\vproxy.jar -Deploy=HelloWorld
 ```
 
 Windows TAP依赖OpenVPN TAP Driver。MacOS TAP依赖tuntaposx。
 
 MacOS TUN、Linux TAP和TUN均无特殊依赖。
+
+</details>
+
+<details><summary>quic (quiche)</summary>
+
+<br>
+
+需要 Rust `1.88.0`、CMake 以及带 Clang/libclang 的 C/C++ 工具链（Windows 上需安装 Visual Studio 的 C++ 生成工具与 Clang 组件，以及 NASM）。
+
+Linux / macOS：
+```shell
+make quic
+# 可选：运行 C 探针验证动态库
+make quiche-probe
+# 可选：构建 HTTP/3 互操作测试程序
+bash misc/quiche/build.sh --interop
+```
+
+Windows（PowerShell）：
+```powershell
+.\make.ps1 quic
+# 可选：运行 C 探针验证动态库
+.\make.ps1 quiche-probe
+# 可选：构建 HTTP/3 互操作测试程序
+.\make.ps1 quiche-interop
+```
 
 </details>
 
@@ -153,8 +208,14 @@ make vpxdp-linux
 
 执行测试用例:
 
-```
+Linux / macOS：
+```shell
 ./gradlew runTest
+```
+
+Windows（PowerShell）：
+```powershell
+.\gradlew.bat runTest
 ```
 
 在docker中执行测试用例：
@@ -181,9 +242,16 @@ cd ./misc/auto-setup/
 
 vproxy提供了一些ui工具
 
+Linux / macOS：
 ```shell
 ./gradlew ui:jar
 java -cp ./ui/build/libs/vproxy-ui.jar $mainClassName
+```
+
+Windows（PowerShell）：
+```powershell
+.\gradlew.bat ui:jar
+java -cp .\ui\build\libs\vproxy-ui.jar $mainClassName
 ```
 
 目前可用的ui工具:

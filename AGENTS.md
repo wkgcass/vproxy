@@ -4,6 +4,7 @@
 
 - 需要 JDK 22（`sourceCompatibility = 22`）。
 - Windows 上建议在 Git Bash 中执行 `./gradlew`。
+- 构建脚本区分平台：Linux/macOS 使用 `Makefile`，Windows 使用根目录 `make.ps1`；修改构建脚本时，`Makefile` 和 `make.ps1` 要同步修改。
 
 ### 必须使用 --no-daemon
 

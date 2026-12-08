@@ -151,8 +151,9 @@
 | 平台、线程与资源 | 跑 JDK DatagramFD、Linux POSIX、macOS kqueue、Windows IOCP、VSwitch 具体 IP。记录 owner、FD register/remove 和调用线程；连续启停、失败重试、大量流后确认 CID/timer/队列/arena/FD 回到基线。Linux 用系统调用跟踪配合调用栈、线程快照和计数型 FD，分别核验 OS FD 与虚拟 FD 的 UDP 流向。日志区分地址、超时、ALPN、TLS、流控及队列丢弃。 |
 | 构建与性能 | JVM 的开发库、jar-with-lib、模块路径与 Graal native-image 均做 QUIC 握手和 H3 冒烟；普通模式在缺少 QUIC 库时也运行。仅记录新后端的握手 P50/P99、单/多流吞吐、CPU、直接/原生内存、DATAGRAM 丢弃及 selector 延迟；不执行旧 MsQuic 性能测试或新旧性能对比。单 owner 的单端口吞吐和无 pacing 平台分别报告，作为是否需要多核路由或更细定时器的依据。macOS 仅验收普通 JDK 22 + quiche，不要求 jlink/native-image。 |
 
-建议新增 `TestQuicheTransport`、`TestQuicheWebSocks`、`TestQuicheHttp3` 等测试类，并注册进 [VSuite.java](../test/src/test/java/io/vproxy/test/VSuite.java)。在专门构建 native 的 CI 作业中，缺库、未运行或跳过互通用例都视为该作业失败。开发与 CI 以 JDK 22 运行；以下是相应批次实现后的验证入口，Windows 使用 Git Bash。
+建议新增 `TestQuicheTransport`、`TestQuicheWebSocks`、`TestQuicheHttp3` 等测试类，并注册进 [VSuite.java](../test/src/test/java/io/vproxy/test/VSuite.java)。在专门构建 native 的 CI 作业中，缺库、未运行或跳过互通用例都视为该作业失败。开发与 CI 以 JDK 22 运行；以下是相应批次实现后的验证入口：
 
+Linux / macOS：
 ```bash
 ./gradlew --no-daemon :pni-template:pniGenerate :pni-template:pniGenerateGraal
 make quic
@@ -161,6 +162,17 @@ make quic
 ./gradlew --no-daemon :test:runSingleTest -Dcase=io.vproxy.test.cases.TestQuicheWebSocks
 ./gradlew --no-daemon :test:runSingleTest -Dcase=io.vproxy.test.cases.TestQuicheHttp3
 ./gradlew --no-daemon :test:runTest
+```
+
+Windows（PowerShell）：
+```powershell
+.\gradlew.bat --no-daemon :pni-template:pniGenerate :pni-template:pniGenerateGraal
+.\make.ps1 quic
+.\gradlew.bat --no-daemon :extended:compileJava :test:compileTestJava
+.\gradlew.bat --no-daemon :test:runSingleTest "-Dcase=io.vproxy.test.cases.TestQuicheTransport"
+.\gradlew.bat --no-daemon :test:runSingleTest "-Dcase=io.vproxy.test.cases.TestQuicheWebSocks"
+.\gradlew.bat --no-daemon :test:runSingleTest "-Dcase=io.vproxy.test.cases.TestQuicheHttp3"
+.\gradlew.bat --no-daemon :test:runTest
 ```
 
 ### 本轮性能记录（2026-12-03）
@@ -202,12 +214,20 @@ make quic
 
 另有 128 个请求按八个一批执行的生命周期回归，逐批确认双方 `activeRequestCount()` 和待写 body 字节数回到零，且调用方持有的已完成 `Request` 仍保留正确的双向 FIN 状态。完整 `TestQuicheHttp3` 实测 **9/9 通过**，覆盖原有内存、流控、真实 IPv4/IPv6、错误 ALPN 及以上独立对端场景。
 
-复现方式（native 头文件或 shim 改动后还需执行 `base/src/main/c/make-vpquiche.sh`）：
+复现方式（native 头文件或 shim 改动后，Linux/macOS 还需执行 `base/src/main/c/make-vpquiche.sh`，Windows 执行 `.\make.ps1 vpquiche`）：
 
+Linux / macOS：
 ```bash
 bash misc/quiche/build.sh --interop
 ./gradlew --no-daemon :test:runSingleTest \
   -Dcase=io.vproxy.test.cases.TestQuicheHttp3
+```
+
+Windows（PowerShell）：
+```powershell
+.\make.ps1 quiche-interop
+.\gradlew.bat --no-daemon :test:runSingleTest `
+  "-Dcase=io.vproxy.test.cases.TestQuicheHttp3"
 ```
 
 互操作作业使用 `-Dvproxy.test.quiche.required=true`，并用 `-Dvproxy.test.quiche.apps=<release-directory>` 指定上述三个二进制所在目录；缺少二进制时该作业失败而不是跳过。这里不代替 Windows、macOS 或发行包验证。

@@ -14,9 +14,8 @@ then
 	target="lib$target.dylib"
 	include_platform_dir="darwin"
 else
-	os="_WIN32"
-	target="$target.dll"
-	include_platform_dir="win32"
+	echo "unsupported os: $os (on Windows, use make.ps1)" >&2
+	exit 1
 fi
 
 rm -f "$target"
@@ -27,18 +26,9 @@ if [ "$VPROXY_BUILD_GRAAL_NATIVE_IMAGE" == "true" ]; then
 	GCC_OPTS="$GCC_OPTS -DPNI_GRAAL=1"
 fi
 
-inc=""
-link="-lc"
-if [ "_WIN32" == "$os" ]
-then
-	inc="-L $WINDIR/System32"
-	link="-lucrt"
-fi
-
 gcc -std=gnu99 -O2 \
     $GCC_OPTS \
     -I "$GENERATED_PATH" \
-    $inc \
-    $link -shared -Werror -fPIC \
+    -lc -shared -Werror -fPIC \
     $GENERATED_PATH/pni.c \
     -o "$target"

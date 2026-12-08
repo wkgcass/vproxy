@@ -23,9 +23,16 @@
 
 1. 启动vproxy
 
-```
+Linux / macOS：
+```shell
 make jar-with-lib
 java -Dvfd=posix -jar build/libs/vproxy.jar
+```
+
+Windows（PowerShell）：
+```powershell
+.\make.ps1 jar-with-lib
+java -Dvfd=windows -jar build\libs\vproxy.jar
 ```
 
 2. 创建虚拟交换机

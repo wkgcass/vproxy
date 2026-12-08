@@ -80,10 +80,11 @@ make
 make vfdposix
 ```
 
-If you are using windows, it's recommended to use `msys2` and `mingw64` environment. And compile the `vfdwindows` with:
+If you are using Windows, open PowerShell (with Visual Studio C++ build tools installed; `make.ps1` automatically locates Visual Studio / MSVC) and run:
 
-```
-make vfdwindows
+```powershell
+.\make.ps1
+.\make.ps1 vfdwindows
 ```
 
 #### 3) check

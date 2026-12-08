@@ -16,25 +16,7 @@ if [[ "${VPROXY_BUILD_GRAAL_NATIVE_IMAGE:-false}" == "true" ]]; then
 fi
 
 os=$(uname)
-if [[ "$os" == *MINGW* || "$os" == *MSYS* || "$os" == *Windows* ]]; then
-    export MSYS2_ARG_CONV_EXCL='*'
-    ROOT_WIN=$(cygpath -w "$ROOT")
-    LIB_WIN=$(cygpath -w "$LIB_DIR")
-    INCLUDE_WIN=$(cygpath -w "$INCLUDE_DIR")
-    SHIM_DIR="$ROOT/build/quiche/$TARGET/shim"
-    mkdir -p "$SHIM_DIR"
-    SHIM_WIN=$(cygpath -w "$SHIM_DIR")
-    GENERATED_WIN=$(cygpath -w "$GENERATED_DIR")
-    cl.exe /nologo /std:c11 /O2 /DWIN32 /D_CRT_SECURE_NO_WARNINGS /LD /MD /W4 /wd4100 /WX \
-        /I"$INCLUDE_WIN" \
-        /I"$ROOT_WIN\\base\\src\\main\\c\\quiche" \
-        /I"$GENERATED_WIN" \
-        /Fo"$SHIM_WIN\\" /Fd"$SHIM_WIN\\vpquiche.pdb" \
-        quiche/vpquiche.c quiche/vpquiche_pni.c "$LIB_WIN\\quiche.lib" \
-        /Fe:vpquiche.dll \
-        /link /IMPLIB:"$SHIM_WIN\\vpquiche.lib" \
-        ws2_32.lib userenv.lib ntdll.lib bcrypt.lib advapi32.lib crypt32.lib
-elif [[ "$os" == "Darwin" ]]; then
+if [[ "$os" == "Darwin" ]]; then
     rm -f libvpquiche.dylib
     ${CC:-cc} -std=gnu11 -O2 -fPIC -Werror \
         -I "$INCLUDE_DIR" -I quiche -I "$GENERATED_DIR" \

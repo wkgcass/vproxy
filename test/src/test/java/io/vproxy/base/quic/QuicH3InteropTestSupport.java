@@ -224,8 +224,11 @@ public final class QuicH3InteropTestSupport {
                 }
             }
         }
+        var buildCmd = OS.isWindows()
+            ? ".\\make.ps1 quiche-interop"
+            : "bash misc/quiche/build.sh --interop";
         fail("official quiche application " + executable
-            + " is required; build it with `bash misc/quiche/build.sh --interop`"
+            + " is required; build it with `" + buildCmd + "`"
             + " or pass -Dvproxy.test.quiche.apps=<dir>");
         return null;
     }

@@ -53,11 +53,16 @@ Use the jlink built runtime [here](https://github.com/wkgcass/vproxy/releases/do
 
 <details><summary>build prerequisites</summary>
 
-Run:  
+Linux / macOS:
 ```shell
 make init
-```  
-to initiate submodules and some other init work. 
+```
+
+Windows (PowerShell, builds native libraries with MSVC and auto-detects Visual Studio):
+```powershell
+.\make.ps1 init
+```
+to initiate submodules and some other init work.
 
 </details>
 
@@ -65,9 +70,16 @@ to initiate submodules and some other init work.
 
 <br>
 
-```
+Linux / macOS:
+```shell
 ./gradlew clean shadowjar
 java -jar build/libs/vproxy.jar -Deploy=HelloWorld
+```
+
+Windows (PowerShell):
+```powershell
+.\gradlew.bat clean shadowjar
+java -jar build\libs\vproxy.jar -Deploy=HelloWorld
 ```
 
 </details>
@@ -76,9 +88,16 @@ java -jar build/libs/vproxy.jar -Deploy=HelloWorld
 
 <br>
 
-```
+Linux / macOS:
+```shell
 make jlink
 ./build/image/bin/vproxy -Deploy=HelloWorld
+```
+
+Windows (PowerShell):
+```powershell
+.\make.ps1 jlink
+.\build\image\bin\vproxy.bat -Deploy=HelloWorld
 ```
 
 </details>
@@ -98,9 +117,16 @@ docker run -it --rm vproxyio/vproxy -Deploy=HelloWorld
 
 <br>
 
-```
+Linux / macOS:
+```shell
 make image
 ./vproxy -Deploy=HelloWorld
+```
+
+Windows (PowerShell):
+```powershell
+.\make.ps1 image
+.\vproxy.exe -Deploy=HelloWorld
 ```
 
 </details>
@@ -111,21 +137,48 @@ make image
 
 Only macos(bsd)/linux supported.
 
-```
+```shell
 make vfdposix
 java -Dvfd=posix -Djava.library.path=./base/src/main/c -jar build/libs/vproxy.jar -Deploy=HelloWorld
 ```
 
 And there's a special version for windows to support Tap devices: `-Dvfd=windows`, however the normal fds and event loop are still based on jdk selector channel.
 
-```
-make vfdwindows
-java -Dvfd=windows -Djava.library.path=./base/src/main/c -jar build/libs/vproxy.jar -Deploy=HelloWorld
+Windows (PowerShell, requires Visual Studio with C++ build tools):
+```powershell
+.\make.ps1 vfdwindows
+java -Dvfd=windows -Djava.library.path=.\base\src\main\c -jar build\libs\vproxy.jar -Deploy=HelloWorld
 ```
 
 Windows TAP depends on OpenVPN TAP Driver. MacOS TAP depends on tuntaposx.
 
 MacOS TUN, Linux TAP and TUN has no extra dependencies.
+
+</details>
+
+<details><summary>quic (quiche)</summary>
+
+<br>
+
+Requires Rust `1.88.0`, CMake, and a C/C++ toolchain with Clang/libclang (on Windows: Visual Studio with C++ build tools & Clang component, plus NASM).
+
+Linux / macOS:
+```shell
+make quic
+# optional: verify native library with C probe
+make quiche-probe
+# optional: build HTTP/3 interop test binaries
+bash misc/quiche/build.sh --interop
+```
+
+Windows (PowerShell):
+```powershell
+.\make.ps1 quic
+# optional: verify native library with C probe
+.\make.ps1 quiche-probe
+# optional: build HTTP/3 interop test binaries
+.\make.ps1 quiche-interop
+```
 
 </details>
 
@@ -156,8 +209,14 @@ make vpxdp-linux
 
 Run test cases:
 
-```
+Linux / macOS:
+```shell
 ./gradlew runTest
+```
+
+Windows (PowerShell):
+```powershell
+.\gradlew.bat runTest
 ```
 
 Run test cases in docker:
@@ -184,9 +243,16 @@ cd ./misc/auto-setup/
 
 vproxy provides some ui tools.
 
+Linux / macOS:
 ```shell
 ./gradlew ui:jar
 java -cp ./ui/build/libs/vproxy-ui.jar $mainClassName
+```
+
+Windows (PowerShell):
+```powershell
+.\gradlew.bat ui:jar
+java -cp .\ui\build\libs\vproxy-ui.jar $mainClassName
 ```
 
 Current available ui tools:

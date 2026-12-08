@@ -18,33 +18,22 @@ else ifeq ($(OS),Darwin)
 LINUX_ARCH = $(shell a=$$(docker run --rm $(COMPILE_IMAGE) uname -m); if [ "$$a" = "arm64" ]; then echo aarch64; elif [ "$$a" = "amd64" ]; then echo x86_64; else echo "$$a"; fi)
 endif
 
-IS_WIN = 0
-ifneq (,$(findstring MINGW,$(OS)))
-  IS_WIN = 1
-else ifneq (,$(findstring MSYS,$(OS)))
-  IS_WIN = 1
-else ifneq (,$(findstring Windows,$(OS)))
-  IS_WIN = 1
-endif
-
-ifeq (1,$(IS_WIN))
-ifneq ($(VCToolsInstallDir),)
-CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER ?= $(VCToolsInstallDir)\bin\HostX64\x64\link.exe
-export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
-endif
-endif
-
 DOCKER_PLUGIN_WORKDIR ?= "."
 
 .PHONY: clean-jar
 clean-jar:
 	/usr/bin/env bash ./gradlew clean --no-daemon
 
+.PHONY: clean-quiche
+clean-quiche:
+	rm -rf ./build/quiche
+	rm -f ./base/src/main/c/libvpquiche.so
+	rm -f ./base/src/main/c/libvpquiche.dylib
+
 .PHONY: clean
-clean: clean-jar
+clean: clean-jar clean-quiche
 	rm -f ./base/src/main/c/*.dylib
 	rm -f ./base/src/main/c/*.so
-	rm -f ./base/src/main/c/*.dll
 	rm -rf ./base/src/main/c/*.framework
 	cd ./submodules/vpxdp && make clean
 	rm -f ./vproxy
@@ -58,9 +47,7 @@ clean: clean-jar
 	rm -rf ./io
 	rm -f ./*.so
 	rm -f ./*.dylib
-	rm -f ./*.dll
 	cd ./submodules/fubuki/ && cargo clean
-	rm -rf ./build/quiche
 
 .PHONY: clean-docker-plugin-rootfs
 clean-docker-plugin-rootfs:
@@ -119,10 +106,8 @@ native-no-docker: libpni vfdposix vpquiche fubuki
 .PHONY: native
 ifeq ($(OS),Linux)
 native: libpni vfdposix vpxdp quic-all fubuki
-else ifeq ($(OS),Darwin)
-native: libpni-linux libpni vfdposix-linux vfdposix vpxdp-linux quic-all fubuki-linux fubuki
 else
-native: libpni vfdwindows vpquiche fubuki
+native: libpni-linux libpni vfdposix-linux vfdposix vpxdp-linux quic-all fubuki-linux fubuki
 endif
 
 .PHONY: jar-with-lib
@@ -130,10 +115,6 @@ ifeq ($(OS),Linux)
 jar-with-lib: clean jar native _add_linux_so_to_zip
 .PHONY: jar-with-lib-skip-native
 jar-with-lib-skip-native: jar _add_linux_so_to_zip
-else ifneq (0,$(IS_WIN))
-jar-with-lib: clean jar native _add_windows_dll_to_zip
-.PHONY: jar-with-lib-skip-native
-jar-with-lib-skip-native: jar _add_windows_dll_to_zip
 else
 jar-with-lib: clean jar native _add_linux_so_to_zip _add_darwin_dylib_to_zip
 .PHONY: jar-with-lib-no-docker
@@ -156,18 +137,6 @@ _add_darwin_dylib_to_zip:
 		./io/vproxy/libpni-$(ARCH).dylib
 	rm -r ./io
 endif
-
-.PHONY: _add_windows_dll_to_zip
-_add_windows_dll_to_zip:
-	mkdir -p ./io/vproxy/
-	cp ./base/src/main/c/pni.dll ./io/vproxy/pni-$(ARCH).dll
-	cp ./base/src/main/c/vfdwindows.dll ./io/vproxy/vfdwindows-$(ARCH).dll
-	cp ./base/src/main/c/vpquiche.dll ./io/vproxy/vpquiche-$(ARCH).dll
-	zip build/libs/vproxy.jar \
-		./io/vproxy/pni-$(ARCH).dll \
-		./io/vproxy/vfdwindows-$(ARCH).dll \
-		./io/vproxy/vpquiche-$(ARCH).dll
-	rm -r ./io
 
 .PHONY: jar-no-dep
 jar-no-dep: jar-with-lib
@@ -285,10 +254,6 @@ quic-all: quic
 else
 quic-all: quic-linux quic
 endif
-
-.PHONY: vfdwindows
-vfdwindows: libpni
-	cd ./base/src/main/c && ./make-windows.sh
 
 .PHONY: libpni
 libpni:

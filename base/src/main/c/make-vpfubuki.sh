@@ -15,9 +15,8 @@ then
 	target="lib$target.dylib"
 	include_platform_dir="darwin"
 else
-	target="$target.dll"
-	include_platform_dir="win32"
-	link="-lucrt"
+	echo "unsupported os: $os (on Windows, use make.ps1)" >&2
+	exit 1
 fi
 
 rm -f "$target"
